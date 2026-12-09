@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Bachelor Cost Monitoring System",
+    "slug": "bachelor-cost-monitoring-system",
+    "scheme": "bachelor-cost-monitoring-system",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.bachelor.cost.monitoring.app",
+      "infoPlist": {
+        "UIBackgroundModes": ["remote-notification"]
+      }
+    },
+    "android": {
+      "package": "com.bachelor.cost.monitoring.app",
+      "permissions": ["NOTIFICATIONS", "POST_NOTIFICATIONS"]
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-notifications",
+      "expo-font"
+    ],
+    "extra": {
+      "apiBaseUrl": "http://192.168.0.100:8080",
+      "wsBaseUrl": "ws://192.168.0.100:8080/ws"
+    }
+  }
+}
