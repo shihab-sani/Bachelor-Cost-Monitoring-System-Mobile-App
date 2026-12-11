@@ -26,10 +26,6 @@ export const api = {
         return (await http.get('/members')).data;
     },
 
-    async updateMemberDefaults(id: string, defaultLunch: boolean, defaultDinner: boolean): Promise<void> {
-        await http.patch(`/members/${id}/defaults`, { defaultLunch, defaultDinner });
-    },
-
     async updateMemberPreference(id: string, preference: string, customCounts: Record<string, number>): Promise<void> {
         await http.patch(`/members/${id}/preference`, {
             mealPreference: preference,
@@ -46,12 +42,14 @@ export const api = {
         return r.data;
     },
 
-    async mealTypes(): Promise<MealType[]> {
-        return (await http.get('/meal-types')).data;
+    async mealTypes(includeInactive: boolean = false): Promise<MealType[]> {
+        return (await http.get(`/meal-types?includeInactive=${includeInactive}`)).data;
     },
+
     async createMealType(name: string): Promise<MealType> {
         return (await http.post('/meal-types', { name })).data;
     },
+
     async deleteMealType(id: string): Promise<void> {
         await http.delete(`/meal-types/${id}`);
     },
