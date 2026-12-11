@@ -41,6 +41,8 @@ export interface MealType {
     id: string;
     name: string;
     active: boolean;
+    createdAt: string;  // <-- ADDED
+    deletedAt?: string; // <-- ADDED
 }
 
 export interface MealEntry {
