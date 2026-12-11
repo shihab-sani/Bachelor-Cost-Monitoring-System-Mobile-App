@@ -11,17 +11,23 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.bachelor.cost.monitoring.app",
       "infoPlist": {
-        "UIBackgroundModes": ["remote-notification"]
+        "UIBackgroundModes": [
+          "remote-notification"
+        ]
       }
     },
     "android": {
       "package": "com.bachelor.cost.monitoring.app",
-      "permissions": ["NOTIFICATIONS", "POST_NOTIFICATIONS"]
+      "permissions": [
+        "NOTIFICATIONS",
+        "POST_NOTIFICATIONS"
+      ]
     },
     "plugins": [
       "expo-secure-store",
       "expo-notifications",
-      "expo-font"
+      "expo-font",
+      "expo-status-bar"
     ],
     "extra": {
       "apiBaseUrl": "http://192.168.0.100:8080",
