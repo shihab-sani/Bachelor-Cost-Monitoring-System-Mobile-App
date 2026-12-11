@@ -5,7 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar, Card } from '@/components/ui';
 import { useAuth } from '@/store/auth';
-import { colors, font, radius, space } from '@/theme';
+import { colors, font, space } from '@/theme';
 import { USE_MOCK } from '@/config';
 
 const SettingsScreen: React.FC = () => {

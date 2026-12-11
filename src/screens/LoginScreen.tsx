@@ -20,9 +20,9 @@ const LoginScreen: React.FC = () => {
         setLoading(true);
         try {
             await login(email.trim(), password);
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } catch (e: any) {
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
             Alert.alert('Login failed', e?.response?.data?.message ?? e?.message ?? 'Try again');
         } finally {
             setLoading(false);

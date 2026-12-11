@@ -17,10 +17,7 @@ import { taka, relative } from '@/utils/format';
 // --- DYNAMIC MEAL WIDGET ---
 const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
                         onUpdatePreference, isMonthActive, selectedDate, canEditMeals, mealTypes }: any) => {
-
-    const todayStr = format(new Date(), 'yyyy-MM-dd');
-    const isFuture = selectedDate > todayStr;
-
+    format(new Date(), 'yyyy-MM-dd');
     const todayMeal = meals?.find((m: any) => m.memberId === member.id && m.date === selectedDate)
         || { id: `temp-${member.id}`, memberId: member.id, date: selectedDate, mealCounts: {}, version: 0 };
 
@@ -32,9 +29,9 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
 
     const [pref, setPref] = useState<'DEFAULT' | 'CUSTOM' | 'NONE'>(member.mealPreference || 'NONE');
     const [counts, setCounts] = useState<Record<string, number>>(todayMeal.mealCounts || {});
-
-    // Admin can edit anything. Users with permissions can edit any day IF month is ACTIVE.
-    const canEdit = isAdmin || (isCurrentUser && canEditMeals && isMonthActive);
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const isFuture = selectedDate > todayStr;
+    const canEdit = (isAdmin || isCurrentUser) && canEditMeals && isMonthActive && !isFuture;
 
     useEffect(() => {
         let initialCounts = { ...todayMeal.mealCounts };
@@ -178,7 +175,7 @@ const DashboardScreen: React.FC = () => {
     const [newMealTypeName, setNewMealTypeName] = useState('');
 
     const months = useQuery({ queryKey: ['months'], queryFn: api.months });
-    const mealTypes = useQuery({ queryKey: ['mealTypes'], queryFn: api.mealTypes });
+    const mealTypes = useQuery({ queryKey: ['mealTypes'], queryFn: () => api.mealTypes() });
 
     useEffect(() => {
         if (months.data && months.data.length > 0 && !selectedMonthId) {

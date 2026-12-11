@@ -6,7 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 import { Button, Card, Empty, Input } from '@/components/ui';
 import { api } from '@/api/endpoints';
-import { colors, font, radius, space } from '@/theme';
+import { colors, font, space } from '@/theme';
 import { useAuth } from '@/store/auth';
 import { taka, takaShort } from '@/utils/format';
 
@@ -44,8 +44,8 @@ const BazarScreen: React.FC = () => {
                 price: Number(price),
                 date: format(new Date(), 'yyyy-MM-dd'),
             });
-            qc.invalidateQueries({ queryKey: ['bazar', current.id] });
-            qc.invalidateQueries({ queryKey: ['summary', current.id] });
+            await qc.invalidateQueries({queryKey: ['bazar', current.id]});
+            await qc.invalidateQueries({ queryKey: ['summary', current.id] });
             setOpen(false);
             setItemName(''); setPrice('');
         } catch (e: any) { Alert.alert('Failed', e.message); }
@@ -58,8 +58,8 @@ const BazarScreen: React.FC = () => {
                 text: 'Delete', style: 'destructive',
                 onPress: async () => {
                     await api.deleteBazar(id);
-                    qc.invalidateQueries({ queryKey: ['bazar', current?.id] });
-                    qc.invalidateQueries({ queryKey: ['summary', current?.id] });
+                    await qc.invalidateQueries({ queryKey: ['bazar', current?.id] });
+                    await qc.invalidateQueries({ queryKey: ['summary', current?.id] });
                 },
             },
         ]);

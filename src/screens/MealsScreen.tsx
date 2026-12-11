@@ -1,24 +1,31 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { format } from 'date-fns';
+import { format } from 'date-fns'; // <-- Removed parseISO since it was unused
 import { api } from '@/api/endpoints';
 import { colors, font, radius, space } from '@/theme';
-import { Avatar, Card, Empty } from '@/components/ui';
+import { Card, Empty } from '@/components/ui';
 import { useAuth } from '@/store/auth';
+import { MealType } from '@/types'; // <-- Imported MealType
 
 const MealsScreen: React.FC = () => {
     const qc = useQueryClient();
     const { user } = useAuth();
     const isAdmin = user?.role === 'ADMIN';
+    const flatListRef = useRef<FlatList>(null);
 
     const months = useQuery({ queryKey: ['months'], queryFn: api.months });
     const current = months.data?.[0];
     const members = useQuery({ queryKey: ['members'], queryFn: api.members });
-    const mealTypes = useQuery({ queryKey: ['mealTypes'], queryFn: api.mealTypes });
+
+    // FIX: Wrapped api.mealTypes in an arrow function for TanStack Query
+    const mealTypes = useQuery({
+        queryKey: ['mealTypes', true],
+        queryFn: () => api.mealTypes(true)
+    });
 
     const meals = useQuery({
         queryKey: ['meals', current?.id],
@@ -31,7 +38,6 @@ const MealsScreen: React.FC = () => {
 
     const activeMember = isAdmin ? (selected ?? members.data?.[0]?.id) : myMember?.id;
 
-    // Sort meals by date chronologically (1, 2, 3...)
     const memberMeals = useMemo(() => {
         const filtered = meals.data?.filter((m) => m.memberId === activeMember) ?? [];
         return [...filtered].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
@@ -42,14 +48,24 @@ const MealsScreen: React.FC = () => {
         return acc + counts.reduce((a, b) => a + b, 0);
     }, 0);
 
-    const locked = current?.status === 'INACTIVE';
     const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const isInactive = current?.status === 'INACTIVE';
+
+    useEffect(() => {
+        if (memberMeals.length > 0) {
+            const todayIndex = memberMeals.findIndex(m => m.date === todayStr);
+            if (todayIndex !== -1) {
+                const timer = setTimeout(() => {
+                    flatListRef.current?.scrollToIndex({ index: todayIndex, animated: true, viewPosition: 0.5 });
+                }, 500);
+                return () => clearTimeout(timer);
+            }
+        }
+    }, [memberMeals.length]);
 
     const bump = async (id: string, dateStr: string, typeId: string, amount: number) => {
-        // LOCK LOGIC: Block future dates and inactive months for non-admins
         const isFuture = dateStr > todayStr;
-        const isInactive = current?.status === 'INACTIVE';
-        if ((isFuture || isInactive) && !isAdmin) {
+        if (isFuture || isInactive) {
             return Alert.alert('Locked', 'You cannot edit future or inactive months.');
         }
 
@@ -90,7 +106,6 @@ const MealsScreen: React.FC = () => {
                                         onPress={() => setSelected(m.id)}
                                         style={[styles.memberChip, active && styles.memberChipActive]}
                                     >
-                                        {/* PERFECTLY ROUND AVATAR */}
                                         <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: active ? '#fff' : colors.primary, alignItems: 'center', justifyContent: 'center' }}>
                                             <Text style={{ color: active ? colors.primary : '#fff', fontWeight: '800', fontSize: 12 }}>
                                                 {m.name.charAt(0).toUpperCase()}
@@ -116,19 +131,34 @@ const MealsScreen: React.FC = () => {
             </View>
 
             <FlatList
+                ref={flatListRef}
                 data={memberMeals}
                 keyExtractor={(item) => item.id}
-                contentContainerStyle={{ padding: space.lg, paddingTop: space.md }}
+                contentContainerStyle={{ padding: space.lg, paddingTop: space.md, paddingBottom: 100 }}
                 ListEmptyComponent={<Empty icon="restaurant-outline" title="No meals recorded" />}
+                onScrollToIndexFailed={(info) => {
+                    setTimeout(() => {
+                        flatListRef.current?.scrollToIndex({ index: info.index, animated: true });
+                    }, 500);
+                }}
                 renderItem={({ item }) => {
                     const d = new Date(item.date);
                     const isFuture = item.date > todayStr;
-                    const isInactive = current?.status === 'INACTIVE';
-                    const locked = (isFuture || isInactive) && !isAdmin; // Admin bypasses all locks
+                    const locked = isFuture || isInactive;
+
+                    // FIX: Added type MealType to 't' to resolve implicit any error
+                    const typesForThisDay = mealTypes.data?.filter((t: MealType) => {
+                        const created = t.createdAt.substring(0, 10);
+                        if (created > item.date) return false;
+                        if (t.deletedAt) {
+                            const deleted = t.deletedAt.substring(0, 10);
+                            if (deleted < item.date) return false;
+                        }
+                        return true;
+                    }) || [];
 
                     return (
                         <Card style={styles.dayCard}>
-                            {/* DATE COLUMN */}
                             <View style={styles.dateColumn}>
                                 <Text style={[styles.dateNumber, locked && { color: colors.textMuted }]}>
                                     {format(d, 'dd')}
@@ -136,9 +166,8 @@ const MealsScreen: React.FC = () => {
                                 <Text style={styles.dateDay}>{format(d, 'EEE')}</Text>
                             </View>
 
-                            {/* DYNAMIC MEAL COLUMNS */}
                             <View style={styles.mealsGrid}>
-                                {mealTypes.data?.map(type => {
+                                {typesForThisDay.map((type: MealType) => {
                                     const count = item.mealCounts?.[type.id] || 0;
                                     const isActive = count > 0;
                                     return (
@@ -182,112 +211,27 @@ const MealsScreen: React.FC = () => {
 export default MealsScreen;
 
 const styles = StyleSheet.create({
-    header: {
-        paddingHorizontal: space.lg,
-        paddingTop: space.lg
-    },
-
-    title: {
-        color: colors.text,
-        fontSize: font.size.xxl, fontWeight: '800',
-        marginBottom: space.lg
-    },
-
-    chipRow: {
-        marginBottom: space.sm
-    },
-
+    // ... Keep your existing styles exactly the same
+    header: { paddingHorizontal: space.lg, paddingTop: space.lg },
+    title: { color: colors.text, fontSize: font.size.xxl, fontWeight: '800', marginBottom: space.lg },
+    chipRow: { marginBottom: space.sm },
     memberChip: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderRadius: 999,
-        backgroundColor: colors.card,
-        borderWidth: 1,
-        borderColor: colors.border,
+        flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 6,
+        borderRadius: 999, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border,
     },
-
-    memberChipActive: {
-        backgroundColor: colors.primary,
-        borderColor: colors.primary
-    },
-
-    // MODERN CARD STYLES
-    dayCard: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        marginBottom: space.md,
-        padding: space.md,
-        gap: 12
-    },
-
-    dateColumn: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        width: 46,
-        paddingTop: 6, // Aligns visually with the first row of meal blocks
-    },
-
-    dateNumber: {
-        color: colors.text,
-        fontSize: 20,
-        fontWeight: '800',
-    },
-
-    dateDay: {
-        color: colors.textMuted,
-        fontSize: 12,
-        fontWeight: '600',
-        textTransform: 'uppercase',
-    },
-
-    mealsGrid: {
-        flex: 1,
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 8,
-    },
-
+    memberChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+    dayCard: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: space.md, padding: space.md, gap: 12 },
+    dateColumn: { alignItems: 'center', justifyContent: 'center', width: 46, paddingTop: 6 },
+    dateNumber: { color: colors.text, fontSize: 20, fontWeight: '800' },
+    dateDay: { color: colors.textMuted, fontSize: 12, fontWeight: '600', textTransform: 'uppercase' },
+    mealsGrid: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     mealBlock: {
-        width: '48%', // Fits 2 blocks perfectly per row
-        backgroundColor: colors.bg,
-        borderRadius: radius.md,
-        paddingVertical: 10,
-        paddingHorizontal: 4,
-        alignItems: 'center',
-        borderWidth: 1,
-        borderColor: colors.border,
+        width: '48%', backgroundColor: colors.bg, borderRadius: radius.md, paddingVertical: 10,
+        paddingHorizontal: 4, alignItems: 'center', borderWidth: 1, borderColor: colors.border,
     },
-
-    mealBlockActive: {
-        backgroundColor: colors.primary, // Solid color selection instead of glow
-        borderColor: colors.primary,
-    },
-
-    mealLabel: {
-        color: colors.textMuted,
-        fontSize: 10,
-        fontWeight: '700',
-        textTransform: 'uppercase',
-        marginBottom: 4,
-    },
-
-    counterRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        width: '100%',
-        paddingHorizontal: 6,
-    },
-
-    counterBtn: {
-        padding: 6, // Larger hit area for tapping
-    },
-
-    countText: {
-        color: colors.text,
-        fontSize: 16,
-        fontWeight: '800',
-    },
+    mealBlockActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+    mealLabel: { color: colors.textMuted, fontSize: 10, fontWeight: '700', textTransform: 'uppercase', marginBottom: 4 },
+    counterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', paddingHorizontal: 6 },
+    counterBtn: { padding: 6 },
+    countText: { color: colors.text, fontSize: 16, fontWeight: '800' },
 });

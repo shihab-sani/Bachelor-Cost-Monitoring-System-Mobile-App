@@ -6,7 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { Button, Card, Empty, Input } from '@/components/ui';
 import { api } from '@/api/endpoints';
-import { colors, font, radius, space } from '@/theme';
+import { colors, font, space } from '@/theme';
 import { taka } from '@/utils/format';
 import { SplitType } from '@/types';
 
@@ -43,8 +43,8 @@ const UtilitiesScreen: React.FC = () => {
             splitType: split,
             fixedPerPerson: split === 'FIXED' ? Number(amount) : undefined,
         });
-        qc.invalidateQueries({ queryKey: ['utilities', current.id] });
-        qc.invalidateQueries({ queryKey: ['summary', current.id] });
+        await qc.invalidateQueries({queryKey: ['utilities', current.id]});
+        await qc.invalidateQueries({ queryKey: ['summary', current.id] });
         setOpen(false); setName(''); setAmount(''); setSplit('EQUAL');
     };
 
@@ -53,8 +53,8 @@ const UtilitiesScreen: React.FC = () => {
             { text: 'Cancel', style: 'cancel' },
             { text: 'Delete', style: 'destructive', onPress: async () => {
                     await api.deleteUtility(id);
-                    qc.invalidateQueries({ queryKey: ['utilities', current?.id] });
-                    qc.invalidateQueries({ queryKey: ['summary', current?.id] });
+                    await qc.invalidateQueries({ queryKey: ['utilities', current?.id] });
+                    await qc.invalidateQueries({ queryKey: ['summary', current?.id] });
                 } },
         ]);
     };

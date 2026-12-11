@@ -6,7 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { Avatar, Button, Card, Input, Pill } from '@/components/ui';
 import { api } from '@/api/endpoints';
-import { colors, font, radius, space } from '@/theme';
+import { colors, font, space } from '@/theme';
 import { AccessLevel, Permission, User } from '@/types';
 
 const PERMISSIONS: Permission[] = ['MEAL_EDIT', 'BAZAR_EDIT', 'UTILITY_EDIT', 'MONTH_CLOSE', 'EXPORT', 'VIEW_USER_ACTIVITY'];
@@ -29,7 +29,7 @@ const UsersScreen: React.FC = () => {
         if (!name.trim() || !email.trim()) return Alert.alert('Missing info', 'Name and email required.');
         try {
             await api.createUser({ name: name.trim(), email: email.trim(), password, accessLevel: level, permissions: perms });
-            qc.invalidateQueries({ queryKey: ['users'] });
+            await qc.invalidateQueries({queryKey: ['users']});
             setCreating(false);
             setName(''); setEmail(''); setPassword('changeme123'); setLevel('FULL'); setPerms([]);
         } catch (e: any) { Alert.alert('Failed', e.message); }
@@ -38,7 +38,7 @@ const UsersScreen: React.FC = () => {
     const saveAccess = async () => {
         if (!edit) return;
         await api.updateUserAccess(edit.id, edit.accessLevel, edit.permissions);
-        qc.invalidateQueries({ queryKey: ['users'] });
+        await qc.invalidateQueries({ queryKey: ['users'] });
         setEdit(null);
     };
 
@@ -48,7 +48,7 @@ const UsersScreen: React.FC = () => {
             { text: 'Cancel', style: 'cancel' },
             { text: 'Delete', style: 'destructive', onPress: async () => {
                     await api.deleteUser(u.id);
-                    qc.invalidateQueries({ queryKey: ['users'] });
+                    await qc.invalidateQueries({ queryKey: ['users'] });
                 } },
         ]);
     };
