@@ -13,11 +13,38 @@ import { colors, font, gradients, radius, shadow, space } from '@/theme';
 import { useAuth } from '@/store/auth';
 import { useDateStore } from '@/store/date';
 import { taka, relative } from '@/utils/format';
+import { MealType } from '@/types';
+
+// Helper: filter & deduplicate meal types for a specific date
+const getTypesForDate = (allTypes: MealType[] | undefined, dateStr: string): MealType[] => {
+    if (!allTypes) return [];
+    const seen = new Set<string>();
+
+    const sorted = [...allTypes].sort((a, b) => {
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        const da = a.createdDate || a.createdAt?.substring(0, 10) || '';
+        const db = b.createdDate || b.createdAt?.substring(0, 10) || '';
+        return db.localeCompare(da);
+    });
+
+    return sorted.filter((t) => {
+        const created = t.createdDate || (t.createdAt ? t.createdAt.substring(0, 10) : '');
+        const deleted = t.deletedAt ? t.deletedAt.substring(0, 10) : null;
+
+        if (created && created > dateStr) return false;
+        if (deleted && dateStr >= deleted) return false;
+
+        const key = t.name.trim().toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+
+        return true;
+    });
+};
 
 // --- DYNAMIC MEAL WIDGET ---
 const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
                         onUpdatePreference, isMonthActive, selectedDate, canEditMeals, mealTypes }: any) => {
-    format(new Date(), 'yyyy-MM-dd');
     const todayMeal = meals?.find((m: any) => m.memberId === member.id && m.date === selectedDate)
         || { id: `temp-${member.id}`, memberId: member.id, date: selectedDate, mealCounts: {}, version: 0 };
 
@@ -33,12 +60,19 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
     const isFuture = selectedDate > todayStr;
     const canEdit = (isAdmin || isCurrentUser) && canEditMeals && isMonthActive && !isFuture;
 
+    // Filter meal types visible for the selected date
+    const visibleTypes = getTypesForDate(mealTypes, selectedDate);
+
+    useEffect(() => {
+        setCounts(todayMeal.mealCounts || {});
+    }, [todayMeal.id, selectedDate]);
+
     useEffect(() => {
         let initialCounts = { ...todayMeal.mealCounts };
         let needsSave = false;
 
         if (pref === 'DEFAULT') {
-            mealTypes.forEach((t: any) => {
+            visibleTypes.forEach((t: MealType) => {
                 if (initialCounts[t.id] === undefined) {
                     initialCounts[t.id] = 1;
                     needsSave = true;
@@ -48,19 +82,16 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
 
         setCounts(initialCounts);
 
-        // If a new meal type was added while in DEFAULT mode, save it to DB
         if (needsSave && canEdit) {
             void onUpdate({ ...todayMeal, mealCounts: initialCounts }, member.id);
         }
-    }, [todayMeal.id, selectedDate, mealTypes, pref, canEdit]);
+    }, [todayMeal.id, selectedDate, visibleTypes.length, pref, canEdit]);
 
     const bump = async (typeId: string, amount: number) => {
         if (!canEdit) return;
 
         let nextCounts = { ...counts };
         let currentDbCount = nextCounts[typeId];
-
-        // If it's not in DB yet but pref is default, assume it's 1
         if (currentDbCount === undefined) {
             currentDbCount = pref === 'DEFAULT' ? 1 : 0;
         }
@@ -81,13 +112,9 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
         let nextCounts = { ...counts };
 
         if (newPref === 'DEFAULT') {
-            mealTypes.forEach((t: any) => { nextCounts[t.id] = 1; });
-        }
-        else if (newPref === 'CUSTOM') {
-            // Save current counts as template, do not change current UI
-        }
-        else {
-            mealTypes.forEach((t: any) => { nextCounts[t.id] = 0; });
+            visibleTypes.forEach((t: MealType) => { nextCounts[t.id] = 1; });
+        } else if (newPref === 'NONE') {
+            visibleTypes.forEach((t: MealType) => { nextCounts[t.id] = 0; });
         }
 
         setPref(newPref);
@@ -108,13 +135,13 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
                 </View>
             </View>
 
-            {mealTypes.length === 0 ? (
+            {visibleTypes.length === 0 ? (
                 <View style={{ padding: space.md, backgroundColor: colors.bg, borderRadius: radius.md, alignItems: 'center' }}>
                     <Text style={{ color: colors.warning, fontWeight: '600' }}>No meal options available.</Text>
                 </View>
             ) : (
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                    {mealTypes.map((type: any) => {
+                    {visibleTypes.map((type: MealType) => {
                         const count = counts[type.id] || 0;
                         return (
                             <View key={type.id} style={[styles.counterBox, { minWidth: '45%', flex: 1 }]}>
@@ -163,7 +190,6 @@ const DashboardScreen: React.FC = () => {
 
     const isAdmin = user?.role === 'ADMIN';
     const isFull = user?.accessLevel === 'FULL';
-
     const canEditMeals = isAdmin || isFull || user?.permissions?.includes('MEAL_EDIT');
 
     const { selectedDate, selectedMonthId, setSelectedDate, setInitialMonth } = useDateStore();
@@ -175,7 +201,10 @@ const DashboardScreen: React.FC = () => {
     const [newMealTypeName, setNewMealTypeName] = useState('');
 
     const months = useQuery({ queryKey: ['months'], queryFn: api.months });
-    const mealTypes = useQuery({ queryKey: ['mealTypes'], queryFn: () => api.mealTypes() });
+    const mealTypes = useQuery({
+        queryKey: ['mealTypes', true],
+        queryFn: () => api.mealTypes(true)
+    });
 
     useEffect(() => {
         if (months.data && months.data.length > 0 && !selectedMonthId) {
@@ -194,7 +223,6 @@ const DashboardScreen: React.FC = () => {
     const myMember = members.data?.find(m => m.userId === user?.id) || members.data?.[0];
     const otherMembers = members.data?.filter(m => m.id !== myMember?.id) || [];
 
-    // Calculate personal dues
     const mySummary = summary.data?.members.find((m: any) => m.memberId === myMember?.id);
     const myDues = mySummary?.payable || 0;
 
@@ -203,11 +231,9 @@ const DashboardScreen: React.FC = () => {
     const changeDate = (daysToAdd: number) => {
         const newDate = format(addDays(parseISO(selectedDate), daysToAdd), 'yyyy-MM-dd');
         const todayStr = format(new Date(), 'yyyy-MM-dd');
-
         if (newDate > todayStr) return;
 
         const targetMonth = months.data?.find(m => m.year === parseInt(newDate.substring(0, 4)) && m.month === parseInt(newDate.substring(5, 7)));
-
         if (targetMonth) {
             setSelectedDate(newDate, targetMonth.id);
         } else {
@@ -299,6 +325,8 @@ const DashboardScreen: React.FC = () => {
         ]);
     };
 
+    const activeMealTypes = mealTypes.data?.filter((t: MealType) => t.active) || [];
+
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
             <ScrollView
@@ -312,7 +340,6 @@ const DashboardScreen: React.FC = () => {
                     </View>
                 </View>
 
-                {/* YOUR MEALS HEADER WITH MODERN BUTTON */}
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: space.md }}>
                     <Text style={{ color: colors.text, fontSize: font.size.lg, fontWeight: '700' }}>
                         {selectedDate === format(new Date(), 'yyyy-MM-dd') ? "Your Meals (Today)" : `Meals on ${format(parseISO(selectedDate), 'dd MMM')}`}
@@ -388,12 +415,10 @@ const DashboardScreen: React.FC = () => {
                     </LinearGradient>
                 )}
 
-                {/* VISIBLE TO ANYONE WHO CAN EDIT MEALS */}
                 {canEditMeals && (
                     <Button label="Manage Other Users' Meals" icon="people-outline" onPress={() => setModalVisible(true)} style={{ marginBottom: space.lg }} />
                 )}
 
-                {/* STATS CARDS (For Everyone) */}
                 {currentMonth && (
                     <View style={{ marginBottom: space.lg, gap: space.md }}>
                         <View style={{ flexDirection: 'row', gap: space.md }}>
@@ -426,7 +451,7 @@ const DashboardScreen: React.FC = () => {
                 </Card>
             </ScrollView>
 
-            {/* MANAGE MEAL TYPES MODAL */}
+            {/* MANAGE MEAL TYPES MODAL — ONLY ACTIVE TYPES */}
             <Modal visible={manageMealsVisible} animationType="slide" transparent onRequestClose={() => setManageMealsVisible(false)}>
                 <View style={styles.modalBg}>
                     <View style={styles.modalSheet}>
@@ -445,7 +470,7 @@ const DashboardScreen: React.FC = () => {
                         </View>
 
                         <ScrollView style={{ maxHeight: 300 }}>
-                            {mealTypes.data?.map(type => (
+                            {activeMealTypes.map((type: MealType) => (
                                 <View key={type.id} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
                                     <Text style={{ color: colors.text, fontSize: font.size.md, fontWeight: '600' }}>{type.name}</Text>
                                     <Pressable onPress={() => handleDeleteMealType(type.id)} hitSlop={10}>
@@ -540,36 +565,23 @@ const styles = StyleSheet.create({
         padding: space.lg, ...shadow.glow,
         marginBottom: space.lg
     },
-
-    row: { flexDirection: 'row',
-        alignItems: 'center',
-        padding: space.lg, gap: 12
-    },
-
+    row: { flexDirection: 'row', alignItems: 'center', padding: space.lg, gap: 12 },
     actIcon: {
-        width: 32,
-        height: 32,
-        borderRadius: 10,
-        backgroundColor: colors.primarySoft, alignItems: 'center',
-        justifyContent: 'center'
+        width: 32, height: 32, borderRadius: 10,
+        backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center'
     },
-
     counterBox: { backgroundColor: colors.bg, borderRadius: radius.md, padding: space.sm, alignItems: 'center', marginBottom: space.sm },
     counterLabel: { color: colors.textMuted, fontSize: font.size.xs, fontWeight: '600', marginBottom: 6 },
     counterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', paddingHorizontal: space.sm },
     counterBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.elevated, alignItems: 'center', justifyContent: 'center' },
     counterVal: { color: colors.text, fontSize: font.size.lg, fontWeight: '800' },
-
-    // Modern Checkbox Styles
     modernCheckbox: { flex: 1, flexDirection: 'row', alignItems: 'center', padding: 12, backgroundColor: colors.bg, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
     modernCheckboxActive: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
     modernCheckboxText: { color: colors.textMuted, fontSize: font.size.sm, fontWeight: '600', marginLeft: 8 },
-
     modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', alignItems: 'center' },
     calendarSheet: { width: '90%', backgroundColor: colors.card, borderRadius: radius.lg, padding: space.lg, borderWidth: 1, borderColor: colors.border },
     modalSheet: { backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: space.xxl, paddingTop: space.md, borderTopWidth: 1, borderColor: colors.border, position: 'absolute', bottom: 0, width: '100%' },
     handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: 'center', marginBottom: space.lg },
-
     pickerSheet: { width: '90%', backgroundColor: colors.card, borderRadius: radius.lg, padding: space.lg, borderWidth: 1, borderColor: colors.border },
     yearBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.bg, marginRight: 8 },
     yearBtnActive: { backgroundColor: colors.primary },
