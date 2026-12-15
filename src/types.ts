@@ -41,10 +41,11 @@ export interface MealType {
     id: string;
     name: string;
     active: boolean;
-    createdAt: string;  // <-- ADDED
-    deletedAt?: string; // <-- ADDED
+    sortOrder?: number;
+    createdAt: string;
+    createdDate?: string;
+    deletedAt?: string | null;
 }
-
 export interface MealEntry {
     id: string;
     monthId: string;
