@@ -71,6 +71,13 @@ export const api = {
         return (await http.post(`/months/${payload.monthId}/bazar`, payload)).data;
     },
 
+    async updateBazar(
+        id: string,
+        payload: { monthId: string; memberId: string; date: string; itemName: string; price: number }
+    ): Promise<BazarItem> {
+        return (await http.put(`/bazar/${id}`, payload)).data;
+    },
+
     async deleteBazar(id: string): Promise<void> {
         await http.delete(`/bazar/${id}`);
     },
