@@ -31,7 +31,21 @@ const BazarScreen: React.FC = () => {
     const canEditBazar = isAdmin || isFull || user?.permissions?.includes('BAZAR_EDIT');
 
     const months = useQuery({ queryKey: ['months'], queryFn: api.months });
-    const current = months.data?.[0];
+
+    // --- MONTH FILTER STATE ---
+    const [selectedMonthId, setSelectedMonthId] = useState<string | null>(null);
+    const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+
+    useEffect(() => {
+        if (months.data && months.data.length > 0 && !selectedMonthId) {
+            setSelectedMonthId(months.data[0].id);
+        }
+    }, [months.data, selectedMonthId]);
+
+    const current = months.data?.find(m => m.id === selectedMonthId) || months.data?.[0];
+    const isInactive = current?.status === 'INACTIVE';
+    const locked = isInactive && !isAdmin;
+
     const members = useQuery({ queryKey: ['members'], queryFn: api.members });
     const items = useQuery({
         queryKey: ['bazar', current?.id],
@@ -82,7 +96,7 @@ const BazarScreen: React.FC = () => {
             }));
     }, [memberItems]);
 
-    // --- MODAL STATE ---
+    // --- ADD/EDIT MODAL STATE ---
     const [addOpen, setAddOpen] = useState(false);
     const [editingItem, setEditingItem] = useState<BazarItem | null>(null);
     const [keyboardHeight, setKeyboardHeight] = useState(0);
@@ -94,7 +108,6 @@ const BazarScreen: React.FC = () => {
 
     const effectiveMember = memberId ?? activeMemberId ?? myMember?.id;
 
-    // Track dynamic keyboard height
     useEffect(() => {
         const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
         const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
@@ -113,6 +126,7 @@ const BazarScreen: React.FC = () => {
     }, []);
 
     const openAddModal = () => {
+        if (locked) return Alert.alert('Month Inactive', 'Only admin can edit inactive months.');
         setEditingItem(null);
         setItemName('');
         setPrice('');
@@ -122,6 +136,7 @@ const BazarScreen: React.FC = () => {
     };
 
     const openEditModal = (item: BazarItem) => {
+        if (locked) return Alert.alert('Month Inactive', 'Only admin can edit inactive months.');
         setEditingItem(item);
         setItemName(item.itemName);
         setPrice(String(item.price));
@@ -148,9 +163,15 @@ const BazarScreen: React.FC = () => {
         if (!current || !effectiveMember) return;
         Keyboard.dismiss();
 
+        // Auto-detect date: if selected month is current month, use today; else use 1st of that month
+        const now = new Date();
+        const isCurrentMonth = current.year === now.getFullYear() && current.month === now.getMonth() + 1;
+
         const entryDate = editingItem
             ? editingItem.date
-            : format(new Date(), 'yyyy-MM-dd');
+            : isCurrentMonth
+                ? format(now, 'yyyy-MM-dd')
+                : format(new Date(current.year, current.month - 1, 1), 'yyyy-MM-dd');
 
         try {
             if (editingItem) {
@@ -195,7 +216,7 @@ const BazarScreen: React.FC = () => {
     };
 
     const remove = (id: string) => {
-        if (!canEditBazar) return;
+        if (!canEditBazar || locked) return;
         Alert.alert('Delete item?', 'This action cannot be undone.', [
             { text: 'Cancel', style: 'cancel' },
             {
@@ -214,17 +235,23 @@ const BazarScreen: React.FC = () => {
     };
 
     const activeMemberName = members.data?.find(m => m.id === activeMemberId)?.name || 'You';
-
-    // Available height above keyboard (no double subtraction)
-    const sheetMaxHeight = Math.max(
-        260,
-        windowHeight - keyboardHeight - insets.top - 24
-    );
+    const sheetMaxHeight = Math.max(260, windowHeight - keyboardHeight - insets.top - 24);
 
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
             <View style={styles.header}>
-                <Text style={styles.title}>Bazar</Text>
+                {/* TITLE + MONTH FILTER BUTTON */}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: space.sm }}>
+                    <Text style={styles.title}>Bazar</Text>
+
+                    <Pressable onPress={() => setMonthPickerOpen(true)} style={styles.monthPill}>
+                        <Ionicons name="calendar-outline" size={15} color={colors.primary} />
+                        <Text style={styles.monthPillText}>
+                            {current ? `${format(new Date(current.year, current.month - 1, 1), 'MMM yyyy')}` : 'Month'}
+                        </Text>
+                        <Ionicons name="chevron-down" size={15} color={colors.primary} />
+                    </Pressable>
+                </View>
 
                 {isAdmin && members.data && (
                     <View style={styles.chipRow}>
@@ -256,12 +283,13 @@ const BazarScreen: React.FC = () => {
                     </View>
                 )}
 
+                {/* SUMMARY CARDS */}
                 <View style={styles.statsRow}>
                     <View style={styles.statCard}>
                         <View style={[styles.statIconBox, { backgroundColor: colors.warningSoft }]}>
                             <Ionicons name="cart-outline" size={15} color={colors.warning} />
                         </View>
-                        <Text style={styles.statLabel}>{activeMemberName} Bazar</Text>
+                        <Text style={styles.statLabel} numberOfLines={1}>{activeMemberName} Bazar</Text>
                         <Text style={styles.statValue} numberOfLines={1}>{taka(totalMemberBazar)}</Text>
                     </View>
 
@@ -293,8 +321,8 @@ const BazarScreen: React.FC = () => {
                 ListEmptyComponent={
                     <Empty
                         icon="cart-outline"
-                        title="No bazar yet"
-                        subtitle={canEditBazar ? 'Tap + to add purchases.' : 'Nothing recorded for this user.'}
+                        title="No bazar for this month"
+                        subtitle={canEditBazar && !locked ? 'Tap + to add purchases.' : 'Nothing recorded.'}
                     />
                 }
                 renderSectionHeader={({ section: { title, data } }) => {
@@ -330,7 +358,7 @@ const BazarScreen: React.FC = () => {
                                 {takaShort(item.price)}
                             </Text>
 
-                            {canEditBazar && (
+                            {canEditBazar && !locked && (
                                 <>
                                     <Pressable onPress={() => openEditModal(item)} hitSlop={8} style={{ padding: 6 }}>
                                         <Ionicons name="pencil-outline" size={17} color={colors.primary} />
@@ -345,34 +373,61 @@ const BazarScreen: React.FC = () => {
                 }}
             />
 
-            {canEditBazar && (
+            {canEditBazar && !locked && (
                 <Pressable onPress={openAddModal} style={styles.fab}>
                     <Ionicons name="add" size={28} color="#fff" />
                 </Pressable>
             )}
 
+            {/* MONTH FILTER MODAL */}
+            <Modal visible={monthPickerOpen} transparent animationType="fade" onRequestClose={() => setMonthPickerOpen(false)}>
+                <Pressable style={styles.pickerBg} onPress={() => setMonthPickerOpen(false)}>
+                    <View style={styles.pickerSheet}>
+                        <Text style={styles.pickerTitle}>Select Month</Text>
+                        <ScrollView style={{ maxHeight: 320 }}>
+                            {months.data?.map(m => {
+                                const active = m.id === current?.id;
+                                return (
+                                    <Pressable
+                                        key={m.id}
+                                        onPress={() => {
+                                            setSelectedMonthId(m.id);
+                                            setMonthPickerOpen(false);
+                                        }}
+                                        style={[styles.monthOption, active && styles.monthOptionActive]}
+                                    >
+                                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                            <Text style={[styles.monthOptionText, active && { color: colors.primary, fontWeight: '800' }]}>
+                                                {format(new Date(m.year, m.month - 1, 1), 'MMMM yyyy')}
+                                            </Text>
+                                            <View style={{
+                                                width: 7, height: 7, borderRadius: 4,
+                                                backgroundColor: m.status === 'ACTIVE' ? colors.success : colors.warning,
+                                                marginLeft: 8
+                                            }} />
+                                            <Text style={{ color: colors.textMuted, fontSize: 10, marginLeft: 4 }}>
+                                                {m.status}
+                                            </Text>
+                                        </View>
+                                        {active && <Ionicons name="checkmark-circle" size={20} color={colors.primary} />}
+                                    </Pressable>
+                                );
+                            })}
+                        </ScrollView>
+                        <Button label="Close" variant="ghost" onPress={() => setMonthPickerOpen(false)} style={{ marginTop: space.md }} />
+                    </View>
+                </Pressable>
+            </Modal>
+
             {/* ADD / EDIT MODAL */}
-            <Modal
-                visible={addOpen}
-                animationType="slide"
-                transparent
-                statusBarTranslucent
-                onRequestClose={closeModal}
-            >
+            <Modal visible={addOpen} animationType="slide" transparent statusBarTranslucent onRequestClose={closeModal}>
                 <View style={styles.modalRoot}>
                     <Pressable style={StyleSheet.absoluteFill} onPress={closeModal} />
-
-                    {/* Outer wrapper handles keyboard margin; inner sheet handles maxHeight */}
                     <View style={[styles.sheetWrapper, { marginBottom: keyboardHeight }]}>
                         <View style={[styles.modalSheet, { maxHeight: sheetMaxHeight }]}>
                             <View style={styles.handle} />
-
                             <View style={styles.modalHeaderRow}>
-                                <Pressable
-                                    onPress={closeModal}
-                                    hitSlop={12}
-                                    style={styles.closeBtn}
-                                >
+                                <Pressable onPress={closeModal} hitSlop={12} style={styles.closeBtn}>
                                     <Ionicons name="close" size={20} color={colors.text} />
                                 </Pressable>
                                 <Text style={styles.modalTitle}>
@@ -388,19 +443,8 @@ const BazarScreen: React.FC = () => {
                                 keyboardDismissMode="on-drag"
                                 bounces={false}
                             >
-                                <Input
-                                    label="Item"
-                                    value={itemName}
-                                    onChangeText={setItemName}
-                                    placeholder="e.g. Rice 25kg"
-                                />
-                                <Input
-                                    label="Price (৳)"
-                                    value={price}
-                                    onChangeText={setPrice}
-                                    keyboardType="decimal-pad"
-                                    placeholder="0.00"
-                                />
+                                <Input label="Item" value={itemName} onChangeText={setItemName} placeholder="e.g. Rice 25kg" />
+                                <Input label="Price (৳)" value={price} onChangeText={setPrice} keyboardType="decimal-pad" placeholder="0.00" />
 
                                 <Text style={{ color: colors.textMuted, fontSize: font.size.sm, fontWeight: '600', marginBottom: space.sm }}>
                                     Member
@@ -440,23 +484,11 @@ const BazarScreen: React.FC = () => {
                                 )}
 
                                 {!editingItem && (
-                                    <Button
-                                        label="+ Add another item"
-                                        variant="ghost"
-                                        small
-                                        onPress={addDraftToList}
-                                        style={{ marginBottom: space.md }}
-                                    />
+                                    <Button label="+ Add another item" variant="ghost" small onPress={addDraftToList} style={{ marginBottom: space.md }} />
                                 )}
 
                                 <Button
-                                    label={
-                                        editingItem
-                                            ? 'Save changes'
-                                            : drafts.length > 0
-                                                ? `Save ${drafts.length + (itemName.trim() && price ? 1 : 0)} items`
-                                                : 'Add purchase'
-                                    }
+                                    label={editingItem ? 'Save changes' : drafts.length > 0 ? `Save ${drafts.length + (itemName.trim() && price ? 1 : 0)} items` : 'Add purchase'}
                                     onPress={() => void submit()}
                                     icon="checkmark"
                                 />
@@ -472,179 +504,78 @@ const BazarScreen: React.FC = () => {
 export default BazarScreen;
 
 const styles = StyleSheet.create({
-    header: {
-        paddingHorizontal: space.lg,
-        paddingTop: space.lg,
-        paddingBottom: space.xs,
+    header: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.xs },
+    title: { color: colors.text, fontSize: font.size.xxl, fontWeight: '800' },
+    monthPill: {
+        flexDirection: 'row', alignItems: 'center',
+        backgroundColor: colors.card, paddingHorizontal: 12, paddingVertical: 7,
+        borderRadius: 999, borderWidth: 1, borderColor: colors.border, gap: 6,
     },
-    title: {
-        color: colors.text,
-        fontSize: font.size.xxl,
-        fontWeight: '800',
-        marginBottom: space.sm,
-    },
-    chipRow: {
-        marginBottom: space.md,
-    },
+    monthPillText: { color: colors.primary, fontWeight: '700', fontSize: font.size.xs },
+    chipRow: { marginBottom: space.md },
     memberChip: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 999,
-        backgroundColor: colors.card,
-        borderWidth: 1,
-        borderColor: colors.border,
+        flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 5,
+        borderRadius: 999, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border,
     },
-    memberChipActive: {
-        backgroundColor: colors.primary,
-        borderColor: colors.primary,
-    },
-    statsRow: {
-        flexDirection: 'row',
-        gap: space.sm,
-        marginBottom: space.sm,
-    },
+    memberChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+    statsRow: { flexDirection: 'row', gap: space.sm, marginBottom: space.sm },
     statCard: {
-        flex: 1,
-        backgroundColor: colors.card,
-        borderRadius: radius.md,
-        borderWidth: 1,
-        borderColor: colors.border,
-        padding: space.sm,
+        flex: 1, backgroundColor: colors.card, borderRadius: radius.md,
+        borderWidth: 1, borderColor: colors.border, padding: space.sm,
     },
-    statIconBox: {
-        width: 26,
-        height: 26,
-        borderRadius: 8,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: 5,
-    },
-    statLabel: {
-        color: colors.textMuted,
-        fontSize: 10,
-        fontWeight: '600',
-        marginBottom: 2,
-    },
-    statValue: {
-        color: colors.text,
-        fontSize: font.size.sm,
-        fontWeight: '800',
-    },
+    statIconBox: { width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center', marginBottom: 5 },
+    statLabel: { color: colors.textMuted, fontSize: 10, fontWeight: '600', marginBottom: 2 },
+    statValue: { color: colors.text, fontSize: font.size.sm, fontWeight: '800' },
     sectionHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        backgroundColor: colors.cardAlt,
-        paddingHorizontal: space.md,
-        paddingVertical: 8,
-        borderRadius: radius.md,
-        marginBottom: space.sm,
-        marginTop: space.sm,
-        borderWidth: 1,
-        borderColor: colors.border,
+        flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+        backgroundColor: colors.cardAlt, paddingHorizontal: space.md, paddingVertical: 8,
+        borderRadius: radius.md, marginBottom: space.sm, marginTop: space.sm,
+        borderWidth: 1, borderColor: colors.border,
     },
-    sectionDate: {
-        color: colors.text,
-        fontSize: font.size.xs,
-        fontWeight: '700',
-        marginLeft: 6,
-    },
-    sectionTotal: {
-        color: colors.warning,
-        fontSize: font.size.xs,
-        fontWeight: '800',
-    },
+    sectionDate: { color: colors.text, fontSize: font.size.xs, fontWeight: '700', marginLeft: 6 },
+    sectionTotal: { color: colors.warning, fontSize: font.size.xs, fontWeight: '800' },
     itemCard: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginBottom: space.sm,
-        paddingVertical: space.md,
-        paddingHorizontal: space.md,
+        flexDirection: 'row', alignItems: 'center', marginBottom: space.sm,
+        paddingVertical: space.md, paddingHorizontal: space.md,
     },
     fab: {
-        position: 'absolute',
-        right: 20,
-        bottom: 24,
-        width: 60,
-        height: 60,
-        borderRadius: 30,
-        backgroundColor: colors.primary,
-        alignItems: 'center',
-        justifyContent: 'center',
-        ...shadow.glow,
+        position: 'absolute', right: 20, bottom: 24, width: 60, height: 60, borderRadius: 30,
+        backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', ...shadow.glow,
     },
-    modalRoot: {
-        flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.65)',
-        justifyContent: 'flex-end',
-    },
-    sheetWrapper: {
-        width: '100%',
-    },
+    modalRoot: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
+    sheetWrapper: { width: '100%' },
     modalSheet: {
-        backgroundColor: colors.card,
-        borderTopLeftRadius: 28,
-        borderTopRightRadius: 28,
-        paddingHorizontal: space.xl,
-        paddingTop: space.sm,
-        paddingBottom: space.xs,
-        borderTopWidth: 1,
-        borderColor: colors.border,
-        flexShrink: 1,
+        backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28,
+        paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: space.xs,
+        borderTopWidth: 1, borderColor: colors.border, flexShrink: 1,
     },
-    modalHeaderRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginBottom: space.sm,
-    },
+    modalHeaderRow: { flexDirection: 'row', alignItems: 'center', marginBottom: space.sm },
     closeBtn: {
-        width: 34,
-        height: 34,
-        borderRadius: 17,
-        backgroundColor: colors.bg,
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 1,
-        borderColor: colors.border,
-        marginRight: space.md,
+        width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bg,
+        alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, marginRight: space.md,
     },
-    modalTitle: {
-        color: colors.text,
-        fontSize: font.size.xl,
-        fontWeight: '800',
-        flex: 1,
-    },
-    handle: {
-        width: 40,
-        height: 4,
-        borderRadius: 2,
-        backgroundColor: colors.border,
-        alignSelf: 'center',
-        marginBottom: space.sm,
-    },
+    modalTitle: { color: colors.text, fontSize: font.size.xl, fontWeight: '800', flex: 1 },
+    handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: 'center', marginBottom: space.sm },
     modalChip: {
-        paddingHorizontal: 14,
-        paddingVertical: 8,
-        borderRadius: 999,
-        backgroundColor: colors.cardAlt,
-        borderWidth: 1,
-        borderColor: colors.border,
+        paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999,
+        backgroundColor: colors.cardAlt, borderWidth: 1, borderColor: colors.border,
     },
-    modalChipActive: {
-        backgroundColor: colors.primary,
-        borderColor: colors.primary,
-    },
+    modalChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
     draftRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: colors.bg,
-        borderRadius: radius.md,
-        paddingHorizontal: space.md,
-        paddingVertical: 10,
-        marginBottom: 6,
-        borderWidth: 1,
-        borderColor: colors.border,
+        flexDirection: 'row', alignItems: 'center', backgroundColor: colors.bg,
+        borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 10,
+        marginBottom: 6, borderWidth: 1, borderColor: colors.border,
     },
+    pickerBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', alignItems: 'center' },
+    pickerSheet: {
+        width: '88%', backgroundColor: colors.card, borderRadius: radius.lg,
+        padding: space.lg, borderWidth: 1, borderColor: colors.border,
+    },
+    pickerTitle: { color: colors.text, fontSize: font.size.lg, fontWeight: '800', marginBottom: space.md },
+    monthOption: {
+        flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+        paddingVertical: 12, paddingHorizontal: space.md, borderRadius: radius.md, marginBottom: 6,
+    },
+    monthOptionActive: { backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primary },
+    monthOptionText: { color: colors.text, fontSize: font.size.sm, fontWeight: '600' },
 });
