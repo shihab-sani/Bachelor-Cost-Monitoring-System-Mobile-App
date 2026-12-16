@@ -32,9 +32,10 @@ export interface Member {
 export interface BillingMonth {
     id: string;
     year: number;
-    month: number; // 1-12
-    status: 'ACTIVE' | 'INACTIVE'; // <-- Change this line
+    month: number;
+    status: 'ACTIVE' | 'INACTIVE';
     closedAt?: string;
+    houseRent?: number;
 }
 
 export interface MealType {
@@ -84,6 +85,7 @@ export interface MemberSummary {
     mealCost: number;
     remaining: number;
     utilityShare: number;
+    houseRentShare?: number;
     payable: number;
 }
 
@@ -93,6 +95,9 @@ export interface MonthSummary {
     totalBazar: number;
     totalUtility: number;
     perMealRate: number;
+    totalHouseRent?: number;
+    houseRentPerPerson?: number;
+    utilityPerPerson?: number;
     members: MemberSummary[];
 }
 

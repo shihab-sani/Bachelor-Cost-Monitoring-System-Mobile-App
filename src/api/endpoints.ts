@@ -86,6 +86,10 @@ export const api = {
         return (await http.get(`/months/${monthId}/utilities`)).data;
     },
 
+    async updateHouseRent(monthId: string, houseRent: number): Promise<BillingMonth> {
+        return (await http.put(`/months/${monthId}/house-rent`, { houseRent })).data;
+    },
+
     async addUtility(payload: Omit<UtilityItem, 'id'>): Promise<UtilityItem> {
         return (await http.post(`/months/${payload.monthId}/utilities`, payload)).data;
     },
