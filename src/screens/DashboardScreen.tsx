@@ -45,30 +45,50 @@ const getTypesForDate = (allTypes: MealType[] | undefined, dateStr: string): Mea
 // --- DYNAMIC MEAL WIDGET ---
 const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
                         onUpdatePreference, isMonthActive, selectedDate, canEditMeals, mealTypes }: any) => {
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const isFuture = selectedDate > todayStr;
+    const isPast = selectedDate < todayStr;
+
     const todayMeal = meals?.find((m: any) => m.memberId === member.id && m.date === selectedDate)
         || { id: `temp-${member.id}`, memberId: member.id, date: selectedDate, mealCounts: {}, version: 0 };
 
-    const totalMeals = meals?.filter((m: any) => m.memberId === member.id)
-        .reduce((sum: number, m: any) => {
-            const counts = Object.values(m.mealCounts || {}) as number[];
-            return sum + counts.reduce((a, b) => a + b, 0);
-        }, 0) || 0;
-
-    const [pref, setPref] = useState<'DEFAULT' | 'CUSTOM' | 'NONE'>(member.mealPreference || 'NONE');
-    const [counts, setCounts] = useState<Record<string, number>>(todayMeal.mealCounts || {});
-    const todayStr = format(new Date(), 'yyyy-MM-dd');
-    const isFuture = selectedDate > todayStr;
-    const canEdit = (isAdmin || isCurrentUser) && canEditMeals && isMonthActive && !isFuture;
-
-    // Filter meal types visible for the selected date
     const visibleTypes = getTypesForDate(mealTypes, selectedDate);
 
-    useEffect(() => {
-        setCounts(todayMeal.mealCounts || {});
-    }, [todayMeal.id, selectedDate]);
+// Only count up to today (ignore future pre-filled days)
+    const totalMeals = meals?.filter((m: any) => m.memberId === member.id && m.date <= todayStr)
+        .reduce((sum: number, m: any) => {
+            const dayTypes = getTypesForDate(mealTypes, m.date);
+            return sum + dayTypes.reduce((acc, t) => acc + (m.mealCounts?.[t.id] || 0), 0);
+        }, 0) || 0;
+
+    // FIX: Strip stale/deleted keys from raw counts
+    const pickVisibleCounts = (raw: Record<string, number> | undefined) => {
+        const clean: Record<string, number> = {};
+        visibleTypes.forEach((t: MealType) => {
+            if (raw && raw[t.id] !== undefined) {
+                clean[t.id] = raw[t.id];
+            }
+        });
+        return clean;
+    };
+
+    const [pref, setPref] = useState<'DEFAULT' | 'CUSTOM' | 'NONE'>(member.mealPreference || 'NONE');
+    const [counts, setCounts] = useState<Record<string, number>>(pickVisibleCounts(todayMeal.mealCounts));
+
+    const canEdit = (isAdmin || isCurrentUser) && canEditMeals && isMonthActive && !isFuture;
 
     useEffect(() => {
-        let initialCounts = { ...todayMeal.mealCounts };
+        setPref(member.mealPreference || 'NONE');
+    }, [member.id, member.mealPreference]);
+
+    useEffect(() => {
+        setCounts(pickVisibleCounts(todayMeal.mealCounts));
+    }, [todayMeal.id, selectedDate, visibleTypes.length]);
+
+    useEffect(() => {
+        if (isPast) return;
+
+        let initialCounts = pickVisibleCounts(todayMeal.mealCounts);
         let needsSave = false;
 
         if (pref === 'DEFAULT') {
@@ -78,6 +98,15 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
                     needsSave = true;
                 }
             });
+        } else if (pref === 'CUSTOM') {
+            const template: Record<string, number> = member.customMealCounts || {};
+            visibleTypes.forEach((t: MealType) => {
+                if (initialCounts[t.id] === undefined) {
+                    const savedVal = template[t.id];
+                    initialCounts[t.id] = savedVal !== undefined ? savedVal : 0;
+                    if (savedVal !== undefined) needsSave = true;
+                }
+            });
         }
 
         setCounts(initialCounts);
@@ -85,17 +114,16 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
         if (needsSave && canEdit) {
             void onUpdate({ ...todayMeal, mealCounts: initialCounts }, member.id);
         }
-    }, [todayMeal.id, selectedDate, visibleTypes.length, pref, canEdit]);
+    }, [todayMeal.id, selectedDate, visibleTypes.length, pref, canEdit, member.customMealCounts]);
 
     const bump = async (typeId: string, amount: number) => {
         if (!canEdit) return;
 
-        let nextCounts = { ...counts };
+        const nextCounts = pickVisibleCounts(counts);
         let currentDbCount = nextCounts[typeId];
         if (currentDbCount === undefined) {
             currentDbCount = pref === 'DEFAULT' ? 1 : 0;
         }
-
         nextCounts[typeId] = Math.max(0, currentDbCount + amount);
 
         const total = Object.values(nextCounts).reduce((a, b) => a + b, 0);
@@ -103,13 +131,17 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
 
         setCounts(nextCounts);
         await onUpdate({ ...todayMeal, mealCounts: nextCounts }, member.id);
+
+        if (pref === 'CUSTOM') {
+            await onUpdatePreference(member.id, 'CUSTOM', nextCounts);
+        }
     };
 
     const togglePreference = async (type: 'DEFAULT' | 'CUSTOM') => {
         if (!canEdit) return;
 
         const newPref: 'DEFAULT' | 'CUSTOM' | 'NONE' = pref === type ? 'NONE' : type;
-        let nextCounts = { ...counts };
+        const nextCounts = pickVisibleCounts(counts);
 
         if (newPref === 'DEFAULT') {
             visibleTypes.forEach((t: MealType) => { nextCounts[t.id] = 1; });
@@ -147,9 +179,13 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
                             <View key={type.id} style={[styles.counterBox, { minWidth: '45%', flex: 1 }]}>
                                 <Text style={styles.counterLabel}>{type.name}</Text>
                                 <View style={styles.counterRow}>
-                                    <Pressable onPress={() => void bump(type.id, -1)} disabled={!canEdit} style={[styles.counterBtn, !canEdit && { opacity: 0.3 }]}><Ionicons name="remove" size={16} color="#fff" /></Pressable>
+                                    <Pressable onPress={() => void bump(type.id, -1)} disabled={!canEdit} style={[styles.counterBtn, !canEdit && { opacity: 0.3 }]}>
+                                        <Ionicons name="remove" size={16} color="#fff" />
+                                    </Pressable>
                                     <Text style={styles.counterVal}>{count}</Text>
-                                    <Pressable onPress={() => void bump(type.id, 1)} disabled={!canEdit} style={[styles.counterBtn, !canEdit && { opacity: 0.3 }]}><Ionicons name="add" size={16} color="#fff" /></Pressable>
+                                    <Pressable onPress={() => void bump(type.id, 1)} disabled={!canEdit} style={[styles.counterBtn, !canEdit && { opacity: 0.3 }]}>
+                                        <Ionicons name="add" size={16} color="#fff" />
+                                    </Pressable>
                                 </View>
                             </View>
                         );
@@ -203,7 +239,7 @@ const DashboardScreen: React.FC = () => {
     const months = useQuery({ queryKey: ['months'], queryFn: api.months });
     const mealTypes = useQuery({
         queryKey: ['mealTypes', true],
-        queryFn: () => api.mealTypes(true)
+        queryFn: () => api.mealTypes(true),
     });
 
     useEffect(() => {
@@ -303,6 +339,8 @@ const DashboardScreen: React.FC = () => {
         try {
             await api.updateMemberPreference(memberId, preference, customCounts);
             await qc.invalidateQueries({ queryKey: ['members'] });
+            await qc.invalidateQueries({ queryKey: ['meals', currentMonth?.id] });
+            await qc.invalidateQueries({ queryKey: ['summary', currentMonth?.id] });
         } catch {
             Alert.alert('Failed to update preference');
         }
