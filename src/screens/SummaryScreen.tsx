@@ -1,11 +1,11 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import {
     Alert, ScrollView, StyleSheet, Text, View, Pressable,
-    Modal, RefreshControl
+    Modal, Keyboard, useWindowDimensions, Platform
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { format } from 'date-fns';
 import { Card, Empty, Pill, Button, Input } from '@/components/ui';
@@ -13,11 +13,19 @@ import { api } from '@/api/endpoints';
 import { colors, font, gradients, radius, shadow, space } from '@/theme';
 import { useAuth } from '@/store/auth';
 import { taka } from '@/utils/format';
-import { SplitType, UtilityItem } from '@/types';
+import { MealType, SplitType, UtilityItem } from '@/types';
+
+interface DraftUtility {
+    name: string;
+    amount: string;
+    splitType: SplitType;
+}
 
 const SummaryScreen: React.FC = () => {
     const qc = useQueryClient();
     const { user } = useAuth();
+    const insets = useSafeAreaInsets();
+    const { height: windowHeight } = useWindowDimensions();
 
     const isAdmin = user?.role === 'ADMIN';
     const isFull = user?.accessLevel === 'FULL';
@@ -52,11 +60,16 @@ const SummaryScreen: React.FC = () => {
 
     const members = useQuery({ queryKey: ['members'], queryFn: api.members });
 
+    const mealTypes = useQuery({
+        queryKey: ['mealTypes', true],
+        queryFn: () => api.mealTypes(true),
+    });
+
+    const hasMealTypes = (mealTypes.data?.filter((t: MealType) => t.active)?.length ?? 0) > 0;
+
     // --- CALCULATION MODE ---
     const [withMeals, setWithMeals] = useState(true);
-
-    // --- FILTER TABS ---
-    const [filterMode, setFilterMode] = useState<'all' | 'pays' | 'receives'>('all');
+    const effectiveWithMeals = hasMealTypes ? withMeals : false;
 
     // --- EDIT MODALS ---
     const [rentModalOpen, setRentModalOpen] = useState(false);
@@ -67,6 +80,21 @@ const SummaryScreen: React.FC = () => {
     const [utilityAmount, setUtilityAmount] = useState('');
     const [utilitySplit, setUtilitySplit] = useState<SplitType>('EQUAL');
     const [editingUtility, setEditingUtility] = useState<UtilityItem | null>(null);
+    const [utilityDrafts, setUtilityDrafts] = useState<DraftUtility[]>([]);
+    const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+    useEffect(() => {
+        const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+        const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+        const showSub = Keyboard.addListener(showEvent, (e) => setKeyboardHeight(e.endCoordinates.height));
+        const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+
+        return () => {
+            showSub.remove();
+            hideSub.remove();
+        };
+    }, []);
 
     const openRentModal = () => {
         if (!canEditUtility) return Alert.alert('Permission denied', 'You cannot edit house rent.');
@@ -94,6 +122,7 @@ const SummaryScreen: React.FC = () => {
         setUtilityName('');
         setUtilityAmount('');
         setUtilitySplit('EQUAL');
+        setUtilityDrafts([]);
         setUtilityModalOpen(true);
     };
 
@@ -103,26 +132,61 @@ const SummaryScreen: React.FC = () => {
         setUtilityName(u.name);
         setUtilityAmount(String(u.amount));
         setUtilitySplit(u.splitType);
+        setUtilityDrafts([]);
         setUtilityModalOpen(true);
+    };
+
+    const closeUtilityModal = () => {
+        Keyboard.dismiss();
+        setUtilityModalOpen(false);
+    };
+
+    const addUtilityDraft = () => {
+        if (!utilityName.trim() || !utilityAmount || Number(utilityAmount) <= 0) {
+            return Alert.alert('Missing info', 'Enter utility name and amount before adding another.');
+        }
+        setUtilityDrafts(prev => [...prev, { name: utilityName.trim(), amount: utilityAmount, splitType: utilitySplit }]);
+        setUtilityName('');
+        setUtilityAmount('');
+        setUtilitySplit('EQUAL');
     };
 
     const saveUtility = async () => {
         if (!current) return;
-        if (!utilityName.trim() || !utilityAmount || Number(utilityAmount) <= 0) {
-            return Alert.alert('Missing info', 'Enter utility name and amount.');
-        }
+        Keyboard.dismiss();
+
         try {
             if (editingUtility) {
-                // Replace existing: delete then add (uses existing endpoints safely)
+                if (!utilityName.trim() || !utilityAmount || Number(utilityAmount) <= 0) {
+                    return Alert.alert('Missing info', 'Enter utility name and amount.');
+                }
                 await api.deleteUtility(editingUtility.id);
+                await api.addUtility({
+                    monthId: current.id,
+                    name: utilityName.trim(),
+                    amount: Number(utilityAmount),
+                    splitType: utilitySplit,
+                    fixedPerPerson: utilitySplit === 'FIXED' ? Number(utilityAmount) : undefined,
+                });
+            } else {
+                const toSave: DraftUtility[] = [...utilityDrafts];
+                if (utilityName.trim() && utilityAmount && Number(utilityAmount) > 0) {
+                    toSave.push({ name: utilityName.trim(), amount: utilityAmount, splitType: utilitySplit });
+                }
+                if (toSave.length === 0) {
+                    return Alert.alert('Missing info', 'Add at least one utility.');
+                }
+                for (const d of toSave) {
+                    await api.addUtility({
+                        monthId: current.id,
+                        name: d.name,
+                        amount: Number(d.amount),
+                        splitType: d.splitType,
+                        fixedPerPerson: d.splitType === 'FIXED' ? Number(d.amount) : undefined,
+                    });
+                }
             }
-            await api.addUtility({
-                monthId: current.id,
-                name: utilityName.trim(),
-                amount: Number(utilityAmount),
-                splitType: utilitySplit,
-                fixedPerPerson: utilitySplit === 'FIXED' ? Number(utilityAmount) : undefined,
-            });
+
             await qc.invalidateQueries({ queryKey: ['utilities', current.id] });
             await qc.invalidateQueries({ queryKey: ['summary', current.id] });
             setUtilityModalOpen(false);
@@ -157,44 +221,35 @@ const SummaryScreen: React.FC = () => {
     const activeMembers = members.data?.filter(m => m.active) ?? [];
     const memberCount = activeMembers.length || 1;
 
-    // Individual dues calculation based on With Meals / Without Meals
+    // Member rows calculation
     const memberRows = useMemo(() => {
         const list = summary.data?.members ?? [];
         return list.map(m => {
             const rentShare = m.houseRentShare ?? houseRentPerPerson;
             const utilShare = m.utilityShare ?? utilityPerPerson;
 
-            // With Meals: rent + utility + mealCost - bazar
-            // Without Meals: rent + utility - (0 bazar offset if settled separately) => rent + utility
             const payableWithMeals = rentShare + utilShare + m.mealCost - m.bazar;
             const payableWithoutMeals = rentShare + utilShare;
+            const finalPayable = effectiveWithMeals ? payableWithMeals : payableWithoutMeals;
 
-            const finalPayable = withMeals ? payableWithMeals : payableWithoutMeals;
+            const bazarBalance = m.mealCost - m.bazar;
 
             return {
                 ...m,
                 rentShare,
                 utilShare,
                 finalPayable,
+                bazarBalance,
             };
         });
-    }, [summary.data, withMeals, houseRentPerPerson, utilityPerPerson]);
+    }, [summary.data, effectiveWithMeals, houseRentPerPerson, utilityPerPerson]);
 
-    const filteredRows = memberRows.filter(r =>
-        filterMode === 'all' ? true : filterMode === 'pays' ? r.finalPayable > 0 : r.finalPayable < 0
-    );
+    const sheetMaxHeight = Math.max(260, windowHeight - keyboardHeight - insets.top - 24);
 
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
             <ScrollView
                 contentContainerStyle={{ padding: space.lg, paddingBottom: 100 }}
-                refreshControl={
-                    <RefreshControl
-                        refreshing={summary.isFetching}
-                        onRefresh={() => void qc.invalidateQueries()}
-                        tintColor={colors.primary}
-                    />
-                }
             >
                 {/* HEADER + MONTH FILTER */}
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: space.md }}>
@@ -218,14 +273,14 @@ const SummaryScreen: React.FC = () => {
 
                 {/* 1. HOUSE RENT + MEALS HERO ROW */}
                 <View style={{ flexDirection: 'row', gap: space.md, marginBottom: space.md }}>
-                    <LinearGradient colors={gradients.primary} style={styles.rentCard}>
+                    <LinearGradient colors={gradients.primary} style={[styles.rentCard, !hasMealTypes && { flex: 1 }]}>
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                             <Text style={{ color: 'rgba(255,255,255,0.75)', fontSize: font.size.xs, fontWeight: '700' }}>
                                 HOUSE RENT
                             </Text>
                             {canEditUtility && (
-                                <Pressable onPress={openRentModal} hitSlop={10}>
-                                    <Ionicons name="pencil" size={16} color="#fff" />
+                                <Pressable onPress={openRentModal} hitSlop={10} style={styles.heroEditBtn}>
+                                    <MaterialCommunityIcons name="square-edit-outline" size={18} color="#fff" />
                                 </Pressable>
                             )}
                         </View>
@@ -237,23 +292,25 @@ const SummaryScreen: React.FC = () => {
                         </Text>
                     </LinearGradient>
 
-                    <View style={{ flex: 1, gap: space.sm }}>
-                        <Card style={{ padding: space.md }}>
-                            <Text style={{ color: colors.textMuted, fontSize: font.size.xs }}>Total meals</Text>
-                            <Text style={{ color: colors.text, fontSize: font.size.xl, fontWeight: '800' }}>
-                                {totalMeals}
-                            </Text>
-                            <Text style={{ color: colors.primary, fontSize: font.size.xs, fontWeight: '700', marginTop: 2 }}>
-                                Rate: {taka(perMealRate)}
-                            </Text>
-                        </Card>
-                        <Card style={{ padding: space.md }}>
-                            <Text style={{ color: colors.textMuted, fontSize: font.size.xs }}>Total bazar</Text>
-                            <Text style={{ color: colors.warning, fontSize: font.size.xl, fontWeight: '800' }}>
-                                {taka(totalBazar)}
-                            </Text>
-                        </Card>
-                    </View>
+                    {hasMealTypes && (
+                        <View style={{ flex: 1, gap: space.sm }}>
+                            <Card style={{ padding: space.md }}>
+                                <Text style={{ color: colors.textMuted, fontSize: font.size.xs }}>Total meals</Text>
+                                <Text style={{ color: colors.text, fontSize: font.size.xl, fontWeight: '800' }}>
+                                    {totalMeals}
+                                </Text>
+                                <Text style={{ color: colors.primary, fontSize: font.size.xs, fontWeight: '700', marginTop: 2 }}>
+                                    Rate: {taka(perMealRate)}
+                                </Text>
+                            </Card>
+                            <Card style={{ padding: space.md }}>
+                                <Text style={{ color: colors.textMuted, fontSize: font.size.xs }}>Total bazar</Text>
+                                <Text style={{ color: colors.warning, fontSize: font.size.xl, fontWeight: '800' }}>
+                                    {taka(totalBazar)}
+                                </Text>
+                            </Card>
+                        </View>
+                    )}
                 </View>
 
                 {/* 2. UTILITIES CARD */}
@@ -281,7 +338,6 @@ const SummaryScreen: React.FC = () => {
                         )}
                     </View>
 
-                    {/* Utility Items List */}
                     {utilities.data && utilities.data.length > 0 && (
                         <View style={{ marginTop: space.md, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.sm }}>
                             {utilities.data.map(u => (
@@ -299,11 +355,11 @@ const SummaryScreen: React.FC = () => {
                                     </Text>
                                     {canEditUtility && (
                                         <>
-                                            <Pressable onPress={() => openEditUtility(u)} hitSlop={8} style={{ padding: 4 }}>
-                                                <Ionicons name="pencil-outline" size={15} color={colors.primary} />
+                                            <Pressable onPress={() => openEditUtility(u)} hitSlop={8} style={styles.iconBtn}>
+                                                <MaterialCommunityIcons name="square-edit-outline" size={18} color={colors.primary} />
                                             </Pressable>
-                                            <Pressable onPress={() => deleteUtility(u.id)} hitSlop={8} style={{ padding: 4 }}>
-                                                <Ionicons name="trash-outline" size={15} color={colors.danger} />
+                                            <Pressable onPress={() => deleteUtility(u.id)} hitSlop={8} style={styles.iconBtn}>
+                                                <Ionicons name="trash-outline" size={16} color={colors.danger} />
                                             </Pressable>
                                         </>
                                     )}
@@ -313,50 +369,44 @@ const SummaryScreen: React.FC = () => {
                     )}
                 </Card>
 
-                {/* 3. TOGGLE: WITH MEALS / WITHOUT MEALS */}
-                <View style={styles.toggleContainer}>
-                    <Pressable
-                        onPress={() => setWithMeals(true)}
-                        style={[styles.toggleBtn, withMeals && styles.toggleBtnActive]}
-                    >
-                        <Ionicons name="restaurant-outline" size={16} color={withMeals ? '#fff' : colors.textMuted} />
-                        <Text style={[styles.toggleText, withMeals && { color: '#fff' }]}>
-                            With Meals
-                        </Text>
-                    </Pressable>
-
-                    <Pressable
-                        onPress={() => setWithMeals(false)}
-                        style={[styles.toggleBtn, !withMeals && styles.toggleBtnActive]}
-                    >
-                        <Ionicons name="home-outline" size={16} color={!withMeals ? '#fff' : colors.textMuted} />
-                        <Text style={[styles.toggleText, !withMeals && { color: '#fff' }]}>
-                            Without Meals
-                        </Text>
-                    </Pressable>
-                </View>
-
-                {/* 4. FILTER TABS */}
-                <View style={styles.segment}>
-                    {(['all', 'pays', 'receives'] as const).map((s) => (
+                {/* 3. TOGGLE: WITH MEALS / WITHOUT MEALS — ONLY IF MEAL TYPES EXIST */}
+                {hasMealTypes && (
+                    <View style={styles.toggleContainer}>
                         <Pressable
-                            key={s}
-                            onPress={() => setFilterMode(s)}
-                            style={[styles.segItem, filterMode === s && styles.segActive]}
+                            onPress={() => setWithMeals(true)}
+                            style={[styles.toggleBtn, effectiveWithMeals && styles.toggleBtnActive]}
                         >
-                            <Text style={{ color: filterMode === s ? '#fff' : colors.textMuted, fontWeight: '700', fontSize: font.size.sm }}>
-                                {s === 'all' ? 'All' : s === 'pays' ? 'Pays' : 'Receives'}
+                            <Ionicons name="restaurant-outline" size={16} color={effectiveWithMeals ? '#fff' : colors.textMuted} />
+                            <Text style={[styles.toggleText, effectiveWithMeals && { color: '#fff' }]}>
+                                With Meals
                             </Text>
                         </Pressable>
-                    ))}
-                </View>
 
-                {/* 5. MEMBER CARDS */}
-                {filteredRows.length === 0 ? (
-                    <Empty icon="people-outline" title="No members match this filter" />
+                        <Pressable
+                            onPress={() => setWithMeals(false)}
+                            style={[styles.toggleBtn, !effectiveWithMeals && styles.toggleBtnActive]}
+                        >
+                            <Ionicons name="home-outline" size={16} color={!effectiveWithMeals ? '#fff' : colors.textMuted} />
+                            <Text style={[styles.toggleText, !effectiveWithMeals && { color: '#fff' }]}>
+                                Without Meals
+                            </Text>
+                        </Pressable>
+                    </View>
+                )}
+
+                {/* 4. MEMBER CARDS */}
+                {memberRows.length === 0 ? (
+                    <Empty icon="people-outline" title="No members found" />
                 ) : (
-                    filteredRows.map((item) => {
+                    memberRows.map((item) => {
                         const owes = item.finalPayable > 0;
+                        const bazarTitle =
+                            item.bazarBalance > 0 ? 'Bazar: Need to Pay' :
+                                item.bazarBalance < 0 ? 'Bazar: Will Receive' : 'Bazar: Settled';
+                        const bazarColor =
+                            item.bazarBalance > 0 ? colors.danger :
+                                item.bazarBalance < 0 ? colors.success : colors.textMuted;
+
                         return (
                             <Card key={item.memberId} style={{ marginBottom: space.md }}>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -364,9 +414,11 @@ const SummaryScreen: React.FC = () => {
                                         <Text style={{ color: colors.text, fontWeight: '800', fontSize: font.size.md }}>
                                             {item.memberName}
                                         </Text>
-                                        <Text style={{ color: colors.textDim, fontSize: font.size.xs, marginTop: 2 }}>
-                                            {item.meals} meals • bazar {taka(item.bazar)}
-                                        </Text>
+                                        {hasMealTypes && (
+                                            <Text style={{ color: colors.textDim, fontSize: font.size.xs, marginTop: 2 }}>
+                                                {item.meals} meals • bazar {taka(item.bazar)}
+                                            </Text>
+                                        )}
                                     </View>
                                     <View style={{ alignItems: 'flex-end' }}>
                                         <Pill label={owes ? 'Pays' : 'Receives'} tone={owes ? 'danger' : 'success'} />
@@ -379,17 +431,29 @@ const SummaryScreen: React.FC = () => {
                                 <View style={styles.divider} />
 
                                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 }}>
-                                    <Cell label="Meal cost" value={taka(item.mealCost)} />
-                                    <Cell label="Bazar paid" value={taka(item.bazar)} />
+                                    {hasMealTypes && <Cell label="Meal cost" value={taka(item.mealCost)} />}
+                                    {hasMealTypes && <Cell label="Bazar paid" value={taka(item.bazar)} />}
                                     <Cell label="Utilities" value={taka(item.utilShare)} />
                                     <Cell label="House rent" value={taka(item.rentShare)} />
                                 </View>
 
-                                {!withMeals && (
-                                    <View style={{ marginTop: space.sm, backgroundColor: colors.bg, padding: space.sm, borderRadius: radius.md }}>
-                                        <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                                            Without Meals mode: Dues = Rent + Utilities ({taka(item.rentShare)} + {taka(item.utilShare)}). Meals & bazar settled separately.
+                                {/* WITHOUT MEALS: Show Bazar settlement only if meal system exists */}
+                                {hasMealTypes && !effectiveWithMeals && (
+                                    <View style={styles.withoutMealsBox}>
+                                        <Text style={{ color: colors.textMuted, fontSize: 11, marginBottom: 6 }}>
+                                            Without Meals mode: Main dues = Rent + Utilities ({taka(item.rentShare)} + {taka(item.utilShare)}). Meals & bazar settled separately below.
                                         </Text>
+                                        <View style={styles.bazarSettleRow}>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                                <Ionicons name="cart-outline" size={15} color={bazarColor} />
+                                                <Text style={{ color: bazarColor, fontWeight: '700', fontSize: font.size.sm }}>
+                                                    {bazarTitle}
+                                                </Text>
+                                            </View>
+                                            <Text style={{ color: bazarColor, fontWeight: '800', fontSize: font.size.md }}>
+                                                {taka(Math.abs(item.bazarBalance))}
+                                            </Text>
+                                        </View>
                                     </View>
                                 )}
                             </Card>
@@ -460,45 +524,97 @@ const SummaryScreen: React.FC = () => {
                 </View>
             </Modal>
 
-            {/* UTILITY ADD/EDIT MODAL */}
-            <Modal visible={utilityModalOpen} transparent animationType="slide" onRequestClose={() => setUtilityModalOpen(false)}>
-                <View style={styles.modalBg}>
-                    <View style={styles.modalSheet}>
-                        <View style={styles.handle} />
-                        <View style={styles.modalHeader}>
-                            <Pressable onPress={() => setUtilityModalOpen(false)} style={styles.closeBtn}>
-                                <Ionicons name="close" size={20} color={colors.text} />
-                            </Pressable>
-                            <Text style={styles.modalTitle}>
-                                {editingUtility ? 'Edit Utility' : 'Add Utility'}
-                            </Text>
-                        </View>
-
-                        <Input label="Name (e.g. Current Bill, WiFi, Service Charge)" value={utilityName} onChangeText={setUtilityName} placeholder="Utility name" />
-                        <Input label="Amount (৳)" value={utilityAmount} onChangeText={setUtilityAmount} keyboardType="decimal-pad" placeholder="0.00" />
-
-                        <Text style={{ color: colors.textMuted, fontSize: font.size.sm, fontWeight: '600', marginBottom: space.sm }}>
-                            Split Rule
-                        </Text>
-                        <View style={{ flexDirection: 'row', gap: 8, marginBottom: space.lg }}>
-                            {(['EQUAL', 'FIXED'] as SplitType[]).map((s) => (
-                                <Pressable
-                                    key={s}
-                                    onPress={() => setUtilitySplit(s)}
-                                    style={[styles.splitChip, utilitySplit === s && styles.splitChipActive]}
-                                >
-                                    <Text style={{ color: utilitySplit === s ? '#fff' : colors.text, fontWeight: '600', fontSize: font.size.sm }}>
-                                        {s === 'EQUAL' ? 'Equal Split' : 'Fixed Per Person'}
-                                    </Text>
+            {/* UTILITY ADD/EDIT MULTI-ITEM MODAL */}
+            <Modal visible={utilityModalOpen} transparent animationType="slide" statusBarTranslucent onRequestClose={closeUtilityModal}>
+                <View style={styles.modalRoot}>
+                    <Pressable style={StyleSheet.absoluteFill} onPress={closeUtilityModal} />
+                    <View style={[styles.sheetWrapper, { marginBottom: keyboardHeight }]}>
+                        <View style={[styles.modalSheet, { maxHeight: sheetMaxHeight }]}>
+                            <View style={styles.handle} />
+                            <View style={styles.modalHeader}>
+                                <Pressable onPress={closeUtilityModal} style={styles.closeBtn}>
+                                    <Ionicons name="close" size={20} color={colors.text} />
                                 </Pressable>
-                            ))}
-                        </View>
+                                <Text style={styles.modalTitle}>
+                                    {editingUtility ? 'Edit Utility' : 'New Utilities'}
+                                </Text>
+                            </View>
 
-                        <Button
-                            label={editingUtility ? 'Save Changes' : 'Add Utility'}
-                            icon="checkmark"
-                            onPress={() => void saveUtility()}
-                        />
+                            <ScrollView
+                                style={{ flexShrink: 1 }}
+                                contentContainerStyle={{ paddingBottom: space.md }}
+                                showsVerticalScrollIndicator={false}
+                                keyboardShouldPersistTaps="handled"
+                                keyboardDismissMode="on-drag"
+                                bounces={false}
+                            >
+                                <Input label="Name (e.g. Current Bill, WiFi, Service Charge)" value={utilityName} onChangeText={setUtilityName} placeholder="Utility name" />
+                                <Input label="Amount (৳)" value={utilityAmount} onChangeText={setUtilityAmount} keyboardType="decimal-pad" placeholder="0.00" />
+
+                                <Text style={{ color: colors.textMuted, fontSize: font.size.sm, fontWeight: '600', marginBottom: space.sm }}>
+                                    Split Rule
+                                </Text>
+                                <View style={{ flexDirection: 'row', gap: 8, marginBottom: space.lg }}>
+                                    {(['EQUAL', 'FIXED'] as SplitType[]).map((s) => (
+                                        <Pressable
+                                            key={s}
+                                            onPress={() => setUtilitySplit(s)}
+                                            style={[styles.splitChip, utilitySplit === s && styles.splitChipActive]}
+                                        >
+                                            <Text style={{ color: utilitySplit === s ? '#fff' : colors.text, fontWeight: '600', fontSize: font.size.sm }}>
+                                                {s === 'EQUAL' ? 'Equal Split' : 'Fixed Per Person'}
+                                            </Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+
+                                {!editingUtility && utilityDrafts.length > 0 && (
+                                    <View style={{ marginBottom: space.md }}>
+                                        <Text style={{ color: colors.textMuted, fontSize: font.size.xs, fontWeight: '700', marginBottom: 6 }}>
+                                            READY TO SAVE ({utilityDrafts.length})
+                                        </Text>
+                                        {utilityDrafts.map((d, idx) => (
+                                            <View key={idx} style={styles.draftRow}>
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={{ color: colors.text, fontWeight: '600' }}>{d.name}</Text>
+                                                    <Text style={{ color: colors.textDim, fontSize: 10 }}>
+                                                        {d.splitType === 'EQUAL' ? 'Equal split' : 'Fixed per person'}
+                                                    </Text>
+                                                </View>
+                                                <Text style={{ color: colors.success, fontWeight: '700', marginRight: 8 }}>
+                                                    {taka(Number(d.amount))}
+                                                </Text>
+                                                <Pressable onPress={() => setUtilityDrafts(prev => prev.filter((_, i) => i !== idx))}>
+                                                    <Ionicons name="close-circle" size={18} color={colors.danger} />
+                                                </Pressable>
+                                            </View>
+                                        ))}
+                                    </View>
+                                )}
+
+                                {!editingUtility && (
+                                    <Button
+                                        label="+ Add another utility"
+                                        variant="ghost"
+                                        small
+                                        onPress={addUtilityDraft}
+                                        style={{ marginBottom: space.md }}
+                                    />
+                                )}
+
+                                <Button
+                                    label={
+                                        editingUtility
+                                            ? 'Save Changes'
+                                            : utilityDrafts.length > 0
+                                                ? `Save ${utilityDrafts.length + (utilityName.trim() && utilityAmount ? 1 : 0)} utilities`
+                                                : 'Add Utility'
+                                    }
+                                    icon="checkmark"
+                                    onPress={() => void saveUtility()}
+                                />
+                            </ScrollView>
+                        </View>
                     </View>
                 </View>
             </Modal>
@@ -531,6 +647,11 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         ...shadow.glow,
     },
+    heroEditBtn: {
+        width: 28, height: 28, borderRadius: 8,
+        backgroundColor: 'rgba(255,255,255,0.18)',
+        alignItems: 'center', justifyContent: 'center',
+    },
 
     addSmallBtn: {
         flexDirection: 'row', alignItems: 'center',
@@ -544,6 +665,7 @@ const styles = StyleSheet.create({
         paddingVertical: 8,
         borderBottomWidth: 1, borderBottomColor: colors.borderSoft,
     },
+    iconBtn: { padding: 4, marginLeft: 2 },
 
     toggleContainer: {
         flexDirection: 'row',
@@ -566,11 +688,27 @@ const styles = StyleSheet.create({
     toggleBtnActive: { backgroundColor: colors.primary },
     toggleText: { color: colors.textMuted, fontWeight: '700', fontSize: font.size.sm },
 
-    segment: { flexDirection: 'row', backgroundColor: colors.card, borderRadius: radius.md, padding: 4, marginBottom: space.md },
-    segItem: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: radius.sm },
-    segActive: { backgroundColor: colors.primary },
-
     divider: { height: 1, backgroundColor: colors.border, marginVertical: space.md },
+
+    withoutMealsBox: {
+        marginTop: space.sm,
+        backgroundColor: colors.bg,
+        padding: space.sm,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: colors.borderSoft,
+    },
+    bazarSettleRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        backgroundColor: colors.cardAlt,
+        paddingHorizontal: space.sm,
+        paddingVertical: 8,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: colors.border,
+    },
 
     pickerBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', alignItems: 'center' },
     pickerSheet: {
@@ -585,24 +723,32 @@ const styles = StyleSheet.create({
     monthOptionActive: { backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primary },
     monthOptionText: { color: colors.text, fontSize: font.size.sm, fontWeight: '600' },
 
+    modalRoot: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
+    sheetWrapper: { width: '100%' },
     modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
     modalSheet: {
         backgroundColor: colors.card,
         borderTopLeftRadius: 28, borderTopRightRadius: 28,
-        padding: space.xl, paddingTop: space.sm,
+        paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: space.xs,
         borderTopWidth: 1, borderColor: colors.border,
+        flexShrink: 1,
     },
-    handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: 'center', marginBottom: space.md },
-    modalHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: space.lg },
+    handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: 'center', marginBottom: space.sm },
+    modalHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: space.md },
     closeBtn: {
         width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bg,
         alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, marginRight: space.md,
     },
-    modalTitle: { color: colors.text, fontSize: font.size.xl, fontWeight: '800' },
+    modalTitle: { color: colors.text, fontSize: font.size.xl, fontWeight: '800', flex: 1 },
 
     splitChip: {
         paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999,
         backgroundColor: colors.cardAlt, borderWidth: 1, borderColor: colors.border,
     },
     splitChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+    draftRow: {
+        flexDirection: 'row', alignItems: 'center', backgroundColor: colors.bg,
+        borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 10,
+        marginBottom: 6, borderWidth: 1, borderColor: colors.border,
+    },
 });
