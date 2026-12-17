@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View, Pressable, Modal, TextInput } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { format, addDays, parseISO } from 'date-fns';
 import { useNavigation } from '@react-navigation/native';
@@ -54,14 +54,16 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
 
     const visibleTypes = getTypesForDate(mealTypes, selectedDate);
 
-// Only count up to today (ignore future pre-filled days)
     const totalMeals = meals?.filter((m: any) => m.memberId === member.id && m.date <= todayStr)
         .reduce((sum: number, m: any) => {
             const dayTypes = getTypesForDate(mealTypes, m.date);
-            return sum + dayTypes.reduce((acc, t) => acc + (m.mealCounts?.[t.id] || 0), 0);
+            const dayTotal = dayTypes.reduce(
+                (acc, t) => acc + (m.mealCounts?.[t.id] || 0),
+                0
+            );
+            return sum + dayTotal;
         }, 0) || 0;
 
-    // FIX: Strip stale/deleted keys from raw counts
     const pickVisibleCounts = (raw: Record<string, number> | undefined) => {
         const clean: Record<string, number> = {};
         visibleTypes.forEach((t: MealType) => {
@@ -86,7 +88,7 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
     }, [todayMeal.id, selectedDate, visibleTypes.length]);
 
     useEffect(() => {
-        if (isPast) return;
+        if (isPast || visibleTypes.length === 0) return;
 
         let initialCounts = pickVisibleCounts(todayMeal.mealCounts);
         let needsSave = false;
@@ -157,62 +159,75 @@ const MealWidget = ({ member, meals, isCurrentUser, isAdmin, onUpdate,
 
     return (
         <Card style={{ marginBottom: space.md, backgroundColor: isCurrentUser ? colors.cardAlt : colors.card }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: space.md }}>
-                <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
-                    <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 16 }}>{member.name.charAt(0)}</Text>
+            {/* Only show member name header for other users (inside modal); hide for yourself */}
+            {!isCurrentUser ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: space.md }}>
+                    <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+                        <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 16 }}>{member.name.charAt(0)}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                        <Text style={{ color: colors.text, fontSize: font.size.md, fontWeight: '700' }}>{member.name}</Text>
+                        <Text style={{ color: colors.textMuted, fontSize: font.size.xs }}>Total this month: {totalMeals} meals</Text>
+                    </View>
                 </View>
-                <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.text, fontSize: font.size.md, fontWeight: '700' }}>{member.name} {isCurrentUser ? '(You)' : ''}</Text>
-                    <Text style={{ color: colors.textMuted, fontSize: font.size.xs }}>Total this month: {totalMeals} meals</Text>
-                </View>
-            </View>
+            ) : (
+                <Text style={{ color: colors.textMuted, fontSize: font.size.xs, fontWeight: '600', marginBottom: space.sm }}>
+                    Total this month: <Text style={{ color: colors.text, fontWeight: '800' }}>{totalMeals} meals</Text>
+                </Text>
+            )}
 
             {visibleTypes.length === 0 ? (
                 <View style={{ padding: space.md, backgroundColor: colors.bg, borderRadius: radius.md, alignItems: 'center' }}>
-                    <Text style={{ color: colors.warning, fontWeight: '600' }}>No meal options available.</Text>
+                    <Ionicons name="restaurant-outline" size={22} color={colors.textDim} />
+                    <Text style={{ color: colors.warning, fontWeight: '700', marginTop: 6 }}>No meal types configured</Text>
+                    <Text style={{ color: colors.textMuted, fontSize: font.size.xs, marginTop: 2, textAlign: 'center' }}>
+                        {isAdmin ? 'Tap "Add Meal Types" above to create meal options.' : 'Ask the admin to add meal types.'}
+                    </Text>
                 </View>
             ) : (
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-                    {visibleTypes.map((type: MealType) => {
-                        const count = counts[type.id] || 0;
-                        return (
-                            <View key={type.id} style={[styles.counterBox, { minWidth: '45%', flex: 1 }]}>
-                                <Text style={styles.counterLabel}>{type.name}</Text>
-                                <View style={styles.counterRow}>
-                                    <Pressable onPress={() => void bump(type.id, -1)} disabled={!canEdit} style={[styles.counterBtn, !canEdit && { opacity: 0.3 }]}>
-                                        <Ionicons name="remove" size={16} color="#fff" />
-                                    </Pressable>
-                                    <Text style={styles.counterVal}>{count}</Text>
-                                    <Pressable onPress={() => void bump(type.id, 1)} disabled={!canEdit} style={[styles.counterBtn, !canEdit && { opacity: 0.3 }]}>
-                                        <Ionicons name="add" size={16} color="#fff" />
-                                    </Pressable>
+                <>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                        {visibleTypes.map((type: MealType) => {
+                            const count = counts[type.id] || 0;
+                            return (
+                                <View key={type.id} style={[styles.counterBox, { minWidth: '45%', flex: 1 }]}>
+                                    <Text style={styles.counterLabel}>{type.name}</Text>
+                                    <View style={styles.counterRow}>
+                                        <Pressable onPress={() => void bump(type.id, -1)} disabled={!canEdit} style={[styles.counterBtn, !canEdit && { opacity: 0.3 }]}>
+                                            <Ionicons name="remove" size={16} color="#fff" />
+                                        </Pressable>
+                                        <Text style={styles.counterVal}>{count}</Text>
+                                        <Pressable onPress={() => void bump(type.id, 1)} disabled={!canEdit} style={[styles.counterBtn, !canEdit && { opacity: 0.3 }]}>
+                                            <Ionicons name="add" size={16} color="#fff" />
+                                        </Pressable>
+                                    </View>
                                 </View>
-                            </View>
-                        );
-                    })}
-                </View>
-            )}
+                            );
+                        })}
+                    </View>
 
-            {isCurrentUser && (
-                <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.md }}>
-                    <Pressable
-                        style={[styles.modernCheckbox, pref === 'DEFAULT' && styles.modernCheckboxActive, !canEdit && { opacity: 0.5 }]}
-                        onPress={() => void togglePreference('DEFAULT')}
-                        disabled={!canEdit}
-                    >
-                        <Ionicons name={pref === 'DEFAULT' ? "checkmark-circle" : "ellipse-outline"} size={20} color={pref === 'DEFAULT' ? colors.primary : colors.textMuted} />
-                        <Text style={[styles.modernCheckboxText, pref === 'DEFAULT' && { color: colors.primary }]}>Default (All 1)</Text>
-                    </Pressable>
+                    {isCurrentUser && (
+                        <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.md }}>
+                            <Pressable
+                                style={[styles.prefBtn, pref === 'DEFAULT' && styles.prefBtnActive, !canEdit && { opacity: 0.45 }]}
+                                onPress={() => void togglePreference('DEFAULT')}
+                                disabled={!canEdit}
+                            >
+                                <Ionicons name={pref === 'DEFAULT' ? "checkmark-circle" : "ellipse-outline"} size={18} color={pref === 'DEFAULT' ? '#fff' : colors.textMuted} />
+                                <Text style={[styles.prefBtnText, pref === 'DEFAULT' && styles.prefBtnTextActive]}>Default (All 1)</Text>
+                            </Pressable>
 
-                    <Pressable
-                        style={[styles.modernCheckbox, pref === 'CUSTOM' && styles.modernCheckboxActive, !canEdit && { opacity: 0.5 }]}
-                        onPress={() => void togglePreference('CUSTOM')}
-                        disabled={!canEdit}
-                    >
-                        <Ionicons name={pref === 'CUSTOM' ? "checkmark-circle" : "ellipse-outline"} size={20} color={pref === 'CUSTOM' ? colors.primary : colors.textMuted} />
-                        <Text style={[styles.modernCheckboxText, pref === 'CUSTOM' && { color: colors.primary }]}>Custom (Save)</Text>
-                    </Pressable>
-                </View>
+                            <Pressable
+                                style={[styles.prefBtn, pref === 'CUSTOM' && styles.prefBtnActive, !canEdit && { opacity: 0.45 }]}
+                                onPress={() => void togglePreference('CUSTOM')}
+                                disabled={!canEdit}
+                            >
+                                <Ionicons name={pref === 'CUSTOM' ? "checkmark-circle" : "ellipse-outline"} size={18} color={pref === 'CUSTOM' ? '#fff' : colors.textMuted} />
+                                <Text style={[styles.prefBtnText, pref === 'CUSTOM' && styles.prefBtnTextActive]}>Custom (Save)</Text>
+                            </Pressable>
+                        </View>
+                    )}
+                </>
             )}
         </Card>
     );
@@ -236,6 +251,9 @@ const DashboardScreen: React.FC = () => {
     const [manageMealsVisible, setManageMealsVisible] = useState(false);
     const [newMealTypeName, setNewMealTypeName] = useState('');
 
+    // Personal dues calculation mode
+    const [duesWithMeals, setDuesWithMeals] = useState(true);
+
     const months = useQuery({ queryKey: ['months'], queryFn: api.months });
     const mealTypes = useQuery({
         queryKey: ['mealTypes', true],
@@ -251,6 +269,12 @@ const DashboardScreen: React.FC = () => {
     const currentMonth = months.data?.find(m => m.id === selectedMonthId) || months.data?.[0];
     const isMonthActive = currentMonth?.status === 'ACTIVE';
 
+    const activeMealTypes = mealTypes.data?.filter((t: MealType) => t.active) || [];
+    const hasMealTypes = activeMealTypes.length > 0;
+
+    // If no meal types exist, force without-meals calculation
+    const effectiveDuesWithMeals = hasMealTypes ? duesWithMeals : false;
+
     const members = useQuery({ queryKey: ['members'], queryFn: api.members });
     const meals = useQuery({ queryKey: ['meals', currentMonth?.id], queryFn: () => api.meals(currentMonth!.id), enabled: !!currentMonth });
     const summary = useQuery({ queryKey: ['summary', currentMonth?.id], queryFn: () => api.summary(currentMonth!.id), enabled: !!currentMonth });
@@ -260,7 +284,22 @@ const DashboardScreen: React.FC = () => {
     const otherMembers = members.data?.filter(m => m.id !== myMember?.id) || [];
 
     const mySummary = summary.data?.members.find((m: any) => m.memberId === myMember?.id);
-    const myDues = mySummary?.payable || 0;
+    const rentShare = mySummary?.houseRentShare ?? summary.data?.houseRentPerPerson ?? 0;
+    const utilShare = mySummary?.utilityShare ?? summary.data?.utilityPerPerson ?? 0;
+
+    // Dues amount based on With Meals / Without Meals
+    const myDues = effectiveDuesWithMeals
+        ? (mySummary?.payable ?? 0)
+        : (rentShare + utilShare);
+
+    const duesDirection =
+        myDues > 0 ? 'Owe' :
+            myDues < 0 ? 'Receive' :
+                'Settled';
+
+    const myDuesLabel = hasMealTypes
+        ? `Personal dues · ${duesDirection}`
+        : `Personal dues · ${duesDirection}`;
 
     const [modalVisible, setModalVisible] = useState(false);
 
@@ -363,8 +402,6 @@ const DashboardScreen: React.FC = () => {
         ]);
     };
 
-    const activeMealTypes = mealTypes.data?.filter((t: MealType) => t.active) || [];
-
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
             <ScrollView
@@ -378,26 +415,18 @@ const DashboardScreen: React.FC = () => {
                     </View>
                 </View>
 
+                {/* YOUR MEALS HEADER + MODERN EDIT BUTTON */}
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: space.md }}>
                     <Text style={{ color: colors.text, fontSize: font.size.lg, fontWeight: '700' }}>
                         {selectedDate === format(new Date(), 'yyyy-MM-dd') ? "Your Meals (Today)" : `Meals on ${format(parseISO(selectedDate), 'dd MMM')}`}
                     </Text>
+
                     {isAdmin && (
-                        <Pressable
-                            onPress={() => setManageMealsVisible(true)}
-                            style={{
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                backgroundColor: colors.primarySoft,
-                                paddingHorizontal: 12,
-                                paddingVertical: 6,
-                                borderRadius: radius.pill,
-                                borderWidth: 1,
-                                borderColor: colors.primary + '44'
-                            }}
-                        >
-                            <Ionicons name="pencil" size={14} color={colors.primary} />
-                            <Text style={{ color: colors.primary, fontSize: font.size.xs, fontWeight: '700', marginLeft: 6 }}>Edit Meal Types</Text>
+                        <Pressable onPress={() => setManageMealsVisible(true)} style={styles.editMealBtn}>
+                            <MaterialCommunityIcons name="square-edit-outline" size={17} color={colors.primary} />
+                            <Text style={styles.editMealBtnText}>
+                                {hasMealTypes ? 'Edit Meal Types' : 'Add Meal Types'}
+                            </Text>
                         </Pressable>
                     )}
                 </View>
@@ -440,10 +469,21 @@ const DashboardScreen: React.FC = () => {
 
                         <View style={{ flexDirection: 'row', marginTop: space.lg, alignItems: 'flex-end', justifyContent: 'space-between' }}>
                             <View>
-                                <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: font.size.xs }}>Per meal rate</Text>
-                                <Text style={{ color: '#fff', fontSize: font.size.xxl, fontWeight: '800' }}>
-                                    {summary.data ? taka(summary.data.perMealRate) : '—'}
-                                </Text>
+                                {hasMealTypes ? (
+                                    <>
+                                        <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: font.size.xs }}>Per meal rate</Text>
+                                        <Text style={{ color: '#fff', fontSize: font.size.xxl, fontWeight: '800' }}>
+                                            {summary.data ? taka(summary.data.perMealRate) : '—'}
+                                        </Text>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: font.size.xs }}>Meal System</Text>
+                                        <Text style={{ color: '#fff', fontSize: font.size.lg, fontWeight: '800', marginTop: 4 }}>
+                                            No Meals Set
+                                        </Text>
+                                    </>
+                                )}
                             </View>
                             <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 }}>
                                 <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: isMonthActive ? colors.success : colors.warning, marginRight: 6 }} />
@@ -453,25 +493,77 @@ const DashboardScreen: React.FC = () => {
                     </LinearGradient>
                 )}
 
-                {canEditMeals && (
-                    <Button label="Manage Other Users' Meals" icon="people-outline" onPress={() => setModalVisible(true)} style={{ marginBottom: space.lg }} />
+                {canEditMeals && hasMealTypes && (
+                    <Button label="Manage Other Users Meals" icon="people-outline" onPress={() => setModalVisible(true)} style={{ marginBottom: space.lg }} />
                 )}
 
+                {/* STATS CARDS */}
                 {currentMonth && (
                     <View style={{ marginBottom: space.lg, gap: space.md }}>
-                        <View style={{ flexDirection: 'row', gap: space.md }}>
-                            <StatCard label="Total meals" value={`${summary.data?.totalMeals ?? 0}`} icon="restaurant-outline" tone={colors.info} />
-                            <StatCard label="Total bazar" value={summary.data ? taka(summary.data.totalBazar) : '—'} icon="cart-outline" tone={colors.warning} />
-                        </View>
-                        <View style={{ flexDirection: 'row', gap: space.md }}>
-                            <StatCard label="Total utilities" value={summary.data ? taka(summary.data.totalUtility) : '—'} icon="flash-outline" tone={colors.success} />
-                            <StatCard
-                                label="Personal dues"
-                                value={summary.data ? `${taka(Math.abs(myDues))} ${myDues > 0 ? '(Owe)' : myDues < 0 ? '(Receive)' : ''}` : '—'}
-                                icon="wallet-outline"
-                                tone={myDues > 0 ? colors.danger : colors.success}
-                            />
-                        </View>
+                        {hasMealTypes ? (
+                            <>
+                                <View style={{ flexDirection: 'row', gap: space.md }}>
+                                    <StatCard label="Total meals" value={`${summary.data?.totalMeals ?? 0}`} icon="restaurant-outline" tone={colors.info} />
+                                    <StatCard label="Total bazar" value={summary.data ? taka(summary.data.totalBazar) : '—'} icon="cart-outline" tone={colors.warning} />
+                                </View>
+                                <View style={{ flexDirection: 'row', gap: space.md }}>
+                                    <StatCard label="Total utilities" value={summary.data ? taka(summary.data.totalUtility) : '—'} icon="flash-outline" tone={colors.success} />
+
+                                    {/* PERSONAL DUES CARD WITH MODERN SWITCH */}
+                                    <Card style={{ flex: 1, padding: space.lg }}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: space.sm }}>
+                                            <View style={{ width: 32, height: 32, borderRadius: 10, backgroundColor: (myDues > 0 ? colors.danger : colors.success) + '22', alignItems: 'center', justifyContent: 'center' }}>
+                                                <Ionicons name="wallet-outline" size={16} color={myDues > 0 ? colors.danger : colors.success} />
+                                            </View>
+
+                                            {/* Modern compact switch */}
+                                            <View style={styles.miniSeg}>
+                                                <Pressable
+                                                    onPress={() => setDuesWithMeals(true)}
+                                                    style={[styles.miniSegBtn, effectiveDuesWithMeals && styles.miniSegBtnActive]}
+                                                >
+                                                    <Text style={[styles.miniSegText, effectiveDuesWithMeals && styles.miniSegTextActive]}>Meal</Text>
+                                                </Pressable>
+                                                <Pressable
+                                                    onPress={() => setDuesWithMeals(false)}
+                                                    style={[styles.miniSegBtn, !effectiveDuesWithMeals && styles.miniSegBtnActive]}
+                                                >
+                                                    <Text style={[styles.miniSegText, !effectiveDuesWithMeals && styles.miniSegTextActive]}>No</Text>
+                                                </Pressable>
+                                            </View>
+                                        </View>
+
+                                        <Text style={{ color: colors.textMuted, fontSize: font.size.xs, marginBottom: 4 }} numberOfLines={1}>
+                                            {myDuesLabel}
+                                        </Text>
+                                        <Text style={{ color: colors.text, fontSize: font.size.lg, fontWeight: '700' }} numberOfLines={1}>
+                                            {summary.data ? taka(Math.abs(myDues)) : '—'}
+                                        </Text>
+                                    </Card>
+                                </View>
+                            </>
+                        ) : (
+                            <>
+                                <View style={{ flexDirection: 'row', gap: space.md }}>
+                                    <StatCard label="Total utilities" value={summary.data ? taka(summary.data.totalUtility) : '—'} icon="flash-outline" tone={colors.success} />
+
+                                    {/* No meal types -> switch hidden, just static dues card */}
+                                    <Card style={{ flex: 1, padding: space.lg }}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: space.sm }}>
+                                            <View style={{ width: 32, height: 32, borderRadius: 10, backgroundColor: (myDues > 0 ? colors.danger : colors.success) + '22', alignItems: 'center', justifyContent: 'center' }}>
+                                                <Ionicons name="wallet-outline" size={16} color={myDues > 0 ? colors.danger : colors.success} />
+                                            </View>
+                                        </View>
+                                        <Text style={{ color: colors.textMuted, fontSize: font.size.xs, marginBottom: 4 }} numberOfLines={1}>
+                                            {myDuesLabel}
+                                        </Text>
+                                        <Text style={{ color: colors.text, fontSize: font.size.lg, fontWeight: '700' }} numberOfLines={1}>
+                                            {summary.data ? taka(Math.abs(myDues)) : '—'}
+                                        </Text>
+                                    </Card>
+                                </View>
+                            </>
+                        )}
                     </View>
                 )}
 
@@ -489,7 +581,7 @@ const DashboardScreen: React.FC = () => {
                 </Card>
             </ScrollView>
 
-            {/* MANAGE MEAL TYPES MODAL — ONLY ACTIVE TYPES */}
+            {/* MANAGE MEAL TYPES MODAL */}
             <Modal visible={manageMealsVisible} animationType="slide" transparent onRequestClose={() => setManageMealsVisible(false)}>
                 <View style={styles.modalBg}>
                     <View style={styles.modalSheet}>
@@ -576,7 +668,7 @@ const DashboardScreen: React.FC = () => {
                 <View style={styles.modalBg}>
                     <View style={styles.modalSheet}>
                         <View style={styles.handle} />
-                        <Text style={{ color: colors.text, fontSize: font.size.xl, fontWeight: '800', marginBottom: space.lg }}>Other Users' Meals</Text>
+                        <Text style={{ color: colors.text, fontSize: font.size.xl, fontWeight: '800', marginBottom: space.lg }}>Other Users Meals</Text>
                         <ScrollView style={{ maxHeight: 500 }}>
                             {otherMembers.map(m => (
                                 <MealWidget
@@ -600,22 +692,89 @@ export default DashboardScreen;
 const styles = StyleSheet.create({
     hero: {
         borderRadius: radius.lg,
-        padding: space.lg, ...shadow.glow,
-        marginBottom: space.lg
+        padding: space.lg,
+        ...shadow.glow,
+        marginBottom: space.lg,
     },
     row: { flexDirection: 'row', alignItems: 'center', padding: space.lg, gap: 12 },
     actIcon: {
         width: 32, height: 32, borderRadius: 10,
-        backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center'
+        backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center',
+    },
+    editMealBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: colors.card,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: colors.border,
+        gap: 6,
+    },
+    editMealBtnText: {
+        color: colors.primary,
+        fontSize: font.size.xs,
+        fontWeight: '700',
     },
     counterBox: { backgroundColor: colors.bg, borderRadius: radius.md, padding: space.sm, alignItems: 'center', marginBottom: space.sm },
     counterLabel: { color: colors.textMuted, fontSize: font.size.xs, fontWeight: '600', marginBottom: 6 },
     counterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', paddingHorizontal: space.sm },
     counterBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.elevated, alignItems: 'center', justifyContent: 'center' },
     counterVal: { color: colors.text, fontSize: font.size.lg, fontWeight: '800' },
-    modernCheckbox: { flex: 1, flexDirection: 'row', alignItems: 'center', padding: 12, backgroundColor: colors.bg, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
-    modernCheckboxActive: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
-    modernCheckboxText: { color: colors.textMuted, fontSize: font.size.sm, fontWeight: '600', marginLeft: 8 },
+
+    prefBtn: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 10,
+        paddingHorizontal: 8,
+        backgroundColor: colors.bg,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: colors.border,
+        gap: 6,
+    },
+    prefBtnActive: {
+        backgroundColor: colors.primary,
+        borderColor: colors.primary,
+    },
+    prefBtnText: {
+        color: colors.textMuted,
+        fontSize: font.size.xs,
+        fontWeight: '700',
+    },
+    prefBtnTextActive: {
+        color: '#fff',
+    },
+
+    // Compact switch inside Personal Dues card
+    miniSeg: {
+        flexDirection: 'row',
+        backgroundColor: colors.bg,
+        borderRadius: radius.pill,
+        padding: 2,
+        borderWidth: 1,
+        borderColor: colors.border,
+    },
+    miniSegBtn: {
+        paddingHorizontal: 7,
+        paddingVertical: 3,
+        borderRadius: radius.pill,
+    },
+    miniSegBtnActive: {
+        backgroundColor: colors.primary,
+    },
+    miniSegText: {
+        color: colors.textDim,
+        fontSize: 9,
+        fontWeight: '700',
+    },
+    miniSegTextActive: {
+        color: '#fff',
+    },
+
     modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', alignItems: 'center' },
     calendarSheet: { width: '90%', backgroundColor: colors.card, borderRadius: radius.lg, padding: space.lg, borderWidth: 1, borderColor: colors.border },
     modalSheet: { backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: space.xxl, paddingTop: space.md, borderTopWidth: 1, borderColor: colors.border, position: 'absolute', bottom: 0, width: '100%' },
