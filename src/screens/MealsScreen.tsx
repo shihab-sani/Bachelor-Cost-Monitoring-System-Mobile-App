@@ -1,5 +1,5 @@
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View, LayoutChangeEvent } from 'react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -43,56 +43,68 @@ const getTypesForDate = (allTypes: MealType[] | undefined, dateStr: string): Mea
 };
 
 const MealDayRow = React.memo(({
-                                   item, typesForThisDay, locked, onBump
+                                   item,
+                                   typesForThisDay,
+                                   locked,
+                                   onBump,
+                                   onLayoutY,
                                }: {
     item: any;
     typesForThisDay: MealType[];
     locked: boolean;
     onBump: (id: string, dateStr: string, typeId: string, amount: number) => void;
+    onLayoutY: (dateStr: string, y: number) => void;
 }) => {
     const d = new Date(item.date);
-    return (
-        <Card style={styles.dayCard}>
-            <View style={styles.dateColumn}>
-                <Text style={[styles.dateNumber, locked && { color: colors.textMuted }]}>
-                    {format(d, 'dd')}
-                </Text>
-                <Text style={styles.dateDay}>{format(d, 'EEE')}</Text>
-            </View>
 
-            <View style={styles.mealsGrid}>
-                {typesForThisDay.map((type: MealType) => {
-                    const count = item.mealCounts?.[type.id] || 0;
-                    const isActive = count > 0;
-                    return (
-                        <View key={type.id} style={[styles.mealBlock, isActive && !locked && styles.mealBlockActive]}>
-                            <Text style={[styles.mealLabel, isActive && !locked && { color: 'rgba(255,255,255,0.8)' }]}>
-                                {type.name}
-                            </Text>
-                            <View style={styles.counterRow}>
-                                <Pressable
-                                    onPress={() => onBump(item.id, item.date, type.id, -1)}
-                                    disabled={locked}
-                                    style={[styles.counterBtn, locked && { opacity: 0.3 }]}
-                                >
-                                    <Ionicons name="remove" size={16} color={isActive && !locked ? '#fff' : colors.textMuted} />
-                                </Pressable>
-                                <Text style={[styles.countText, isActive && !locked && { color: '#fff' }]}>
-                                    {count}
+    const handleLayout = (e: LayoutChangeEvent) => {
+        onLayoutY(item.date, e.nativeEvent.layout.y);
+    };
+
+    return (
+        <View onLayout={handleLayout}>
+            <Card style={styles.dayCard}>
+                <View style={styles.dateColumn}>
+                    <Text style={[styles.dateNumber, locked && { color: colors.textMuted }]}>
+                        {format(d, 'dd')}
+                    </Text>
+                    <Text style={styles.dateDay}>{format(d, 'EEE')}</Text>
+                </View>
+
+                <View style={styles.mealsGrid}>
+                    {typesForThisDay.map((type: MealType) => {
+                        const count = item.mealCounts?.[type.id] || 0;
+                        const isActive = count > 0;
+                        return (
+                            <View key={type.id} style={[styles.mealBlock, isActive && !locked && styles.mealBlockActive]}>
+                                <Text style={[styles.mealLabel, isActive && !locked && { color: 'rgba(255,255,255,0.8)' }]}>
+                                    {type.name}
                                 </Text>
-                                <Pressable
-                                    onPress={() => onBump(item.id, item.date, type.id, 1)}
-                                    disabled={locked}
-                                    style={[styles.counterBtn, locked && { opacity: 0.3 }]}
-                                >
-                                    <Ionicons name="add" size={16} color={isActive && !locked ? '#fff' : colors.textMuted} />
-                                </Pressable>
+                                <View style={styles.counterRow}>
+                                    <Pressable
+                                        onPress={() => onBump(item.id, item.date, type.id, -1)}
+                                        disabled={locked}
+                                        style={[styles.counterBtn, locked && { opacity: 0.3 }]}
+                                    >
+                                        <Ionicons name="remove" size={16} color={isActive && !locked ? '#fff' : colors.textMuted} />
+                                    </Pressable>
+                                    <Text style={[styles.countText, isActive && !locked && { color: '#fff' }]}>
+                                        {count}
+                                    </Text>
+                                    <Pressable
+                                        onPress={() => onBump(item.id, item.date, type.id, 1)}
+                                        disabled={locked}
+                                        style={[styles.counterBtn, locked && { opacity: 0.3 }]}
+                                    >
+                                        <Ionicons name="add" size={16} color={isActive && !locked ? '#fff' : colors.textMuted} />
+                                    </Pressable>
+                                </View>
                             </View>
-                        </View>
-                    );
-                })}
-            </View>
-        </Card>
+                        );
+                    })}
+                </View>
+            </Card>
+        </View>
     );
 });
 
@@ -100,7 +112,7 @@ const MealsScreen: React.FC = () => {
     const qc = useQueryClient();
     const navigation = useNavigation<any>();
     const { user } = useAuth();
-    const flatListRef = useRef<FlatList>(null);
+    const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
     const isAdmin = user?.role === 'ADMIN';
     const isFull = user?.accessLevel === 'FULL';
@@ -151,11 +163,9 @@ const MealsScreen: React.FC = () => {
         return [...filtered].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
     }, [meals.data, activeMemberId]);
 
-    // Keep latest memberMeals in a ref so scrollToToday is stable
-    const memberMealsRef = useRef(memberMeals);
-    memberMealsRef.current = memberMeals;
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
 
-    // FIX: Build typesByDate from mealTypes + current month only (does NOT change on + / - tap)
+    // Types by date map
     const typesByDate = useMemo(() => {
         const map = new Map<string, MealType[]>();
         if (!mealTypes.data || !current) return map;
@@ -167,9 +177,6 @@ const MealsScreen: React.FC = () => {
         return map;
     }, [mealTypes.data, current?.year, current?.month]);
 
-    const todayStr = format(new Date(), 'yyyy-MM-dd');
-
-    // Sum only valid meal types visible on elapsed dates (<= today)
     const totalForMember = useMemo(() => {
         return memberMeals
             .filter(m => m.date <= todayStr)
@@ -184,49 +191,74 @@ const MealsScreen: React.FC = () => {
         ? current.year === now.getFullYear() && current.month === now.getMonth() + 1
         : false;
 
-    // Summary cards
     const perMealRate = summary.data?.perMealRate ?? 0;
     const activeMemberSummary = summary.data?.members.find((m: any) => m.memberId === activeMemberId);
     const personalMealCost = activeMemberSummary?.mealCost ?? (totalForMember * perMealRate);
 
-    // FIX: stable scrollToToday using ref (doesn't change on meal update)
-    const scrollToToday = useCallback((animated = true) => {
-        const list = memberMealsRef.current;
-        if (list.length === 0) return;
-        const targetIndex = isCurrentCalendarMonth
-            ? list.findIndex(m => m.date === todayStr)
-            : 0;
+    // --- SMOOTH SCROLL LOGIC ---
+    const rowOffsetsRef = useRef<Record<string, number>>({});
+    const pendingScrollRef = useRef(true);
+    const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-        if (targetIndex !== -1) {
-            setTimeout(() => {
-                flatListRef.current?.scrollToIndex({
-                    index: targetIndex,
-                    animated,
-                    viewPosition: 0.15,
-                });
-            }, 200);
+    const scrollToTargetDate = useCallback((animated = false) => {
+        if (memberMeals.length === 0) return;
+
+        if (!isCurrentCalendarMonth) {
+            scrollRef.current?.scrollTo({ y: 0, animated });
+            pendingScrollRef.current = false;
+            return;
         }
-    }, [todayStr, isCurrentCalendarMonth]);
 
+        const y = rowOffsetsRef.current[todayStr];
+        if (y === undefined) return; // wait for layout
+
+        scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated });
+        pendingScrollRef.current = false;
+    }, [memberMeals.length, isCurrentCalendarMonth, todayStr]);
+
+    const handleRowLayout = useCallback((dateStr: string, y: number) => {
+        rowOffsetsRef.current[dateStr] = y;
+
+        if (pendingScrollRef.current && dateStr === todayStr && isCurrentCalendarMonth) {
+            if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+            scrollTimerRef.current = setTimeout(() => {
+                scrollToTargetDate(false);
+            }, 50);
+        }
+    }, [todayStr, isCurrentCalendarMonth, scrollToTargetDate]);
+
+    // Reset offsets & request scroll when month or member changes
+    useEffect(() => {
+        rowOffsetsRef.current = {};
+        pendingScrollRef.current = true;
+    }, [selectedMonthId, activeMemberId]);
+
+    // Scroll smoothly on entering the tab
     useFocusEffect(
         useCallback(() => {
-            scrollToToday(false);
-        }, [scrollToToday])
+            pendingScrollRef.current = true;
+            if (rowOffsetsRef.current[todayStr] !== undefined || !isCurrentCalendarMonth) {
+                const t = setTimeout(() => scrollToTargetDate(false), 60);
+                return () => clearTimeout(t);
+            }
+            return () => {};
+        }, [scrollToTargetDate, todayStr, isCurrentCalendarMonth])
     );
 
+    // Smooth scroll when tapping Meals tab again
     useEffect(() => {
         return navigation.addListener('tabPress', () => {
-            scrollToToday(true);
+            scrollToTargetDate(true);
         });
-    }, [navigation, scrollToToday]);
+    }, [navigation, scrollToTargetDate]);
 
     useEffect(() => {
-        if (memberMeals.length > 0) {
-            scrollToToday(false);
-        }
-    }, [memberMeals.length, activeMemberId, selectedMonthId, scrollToToday]);
+        return () => {
+            if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+        };
+    }, []);
 
-    // FIX: stable bump via useCallback + qc.getQueryData
+    // Stable bump
     const bump = useCallback(async (id: string, dateStr: string, typeId: string, amount: number) => {
         const isFuture = dateStr > todayStr;
         const lockedForUser = isInactive && !isAdmin;
@@ -332,39 +364,30 @@ const MealsScreen: React.FC = () => {
                 </View>
             </View>
 
-            <FlatList
-                ref={flatListRef}
-                data={memberMeals}
-                keyExtractor={(item) => item.id}
-                initialNumToRender={5}
-                maxToRenderPerBatch={5}
-                windowSize={5}
-                removeClippedSubviews
-                updateCellsBatchingPeriod={50}
+            <ScrollView
+                ref={scrollRef}
                 contentContainerStyle={{ padding: space.lg, paddingTop: space.sm, paddingBottom: 100 }}
-                ListEmptyComponent={<Empty icon="restaurant-outline" title="No meals recorded for this month" />}
-                onScrollToIndexFailed={(info) => {
-                    setTimeout(() => {
-                        flatListRef.current?.scrollToIndex({
-                            index: info.index,
-                            animated: true,
-                            viewPosition: 0.15,
-                        });
-                    }, 400);
-                }}
-                renderItem={({ item }) => {
-                    const isFuture = item.date > todayStr;
-                    const locked = isFuture || (isInactive && !isAdmin) || !canEditMeals;
-                    return (
-                        <MealDayRow
-                            item={item}
-                            typesForThisDay={typesByDate.get(item.date) || EMPTY_TYPES}
-                            locked={locked}
-                            onBump={bump}
-                        />
-                    );
-                }}
-            />
+                showsVerticalScrollIndicator={false}
+            >
+                {memberMeals.length === 0 ? (
+                    <Empty icon="restaurant-outline" title="No meals recorded for this month" />
+                ) : (
+                    memberMeals.map((item) => {
+                        const isFuture = item.date > todayStr;
+                        const locked = isFuture || (isInactive && !isAdmin) || !canEditMeals;
+                        return (
+                            <MealDayRow
+                                key={item.id}
+                                item={item}
+                                typesForThisDay={typesByDate.get(item.date) || EMPTY_TYPES}
+                                locked={locked}
+                                onBump={bump}
+                                onLayoutY={handleRowLayout}
+                            />
+                        );
+                    })
+                )}
+            </ScrollView>
 
             {/* MONTH FILTER MODAL */}
             <Modal visible={monthPickerOpen} transparent animationType="fade" onRequestClose={() => setMonthPickerOpen(false)}>
