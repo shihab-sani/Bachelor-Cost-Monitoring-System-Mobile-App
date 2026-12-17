@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { format, parseISO } from 'date-fns';
 import { Button, Card, Empty, Input } from '@/components/ui';
@@ -163,7 +163,6 @@ const BazarScreen: React.FC = () => {
         if (!current || !effectiveMember) return;
         Keyboard.dismiss();
 
-        // Auto-detect date: if selected month is current month, use today; else use 1st of that month
         const now = new Date();
         const isCurrentMonth = current.year === now.getFullYear() && current.month === now.getMonth() + 1;
 
@@ -283,7 +282,7 @@ const BazarScreen: React.FC = () => {
                     </View>
                 )}
 
-                {/* SUMMARY CARDS */}
+                {/* SUMMARY CARDS (Meal Cost removed; only Bazar + Need to Pay / Will Receive) */}
                 <View style={styles.statsRow}>
                     <View style={styles.statCard}>
                         <View style={[styles.statIconBox, { backgroundColor: colors.warningSoft }]}>
@@ -291,14 +290,6 @@ const BazarScreen: React.FC = () => {
                         </View>
                         <Text style={styles.statLabel} numberOfLines={1}>{activeMemberName} Bazar</Text>
                         <Text style={styles.statValue} numberOfLines={1}>{taka(totalMemberBazar)}</Text>
-                    </View>
-
-                    <View style={styles.statCard}>
-                        <View style={[styles.statIconBox, { backgroundColor: colors.infoSoft }]}>
-                            <Ionicons name="restaurant-outline" size={15} color={colors.info} />
-                        </View>
-                        <Text style={styles.statLabel}>Meal Cost</Text>
-                        <Text style={styles.statValue} numberOfLines={1}>{taka(mealCost)}</Text>
                     </View>
 
                     <View style={styles.statCard}>
@@ -360,8 +351,8 @@ const BazarScreen: React.FC = () => {
 
                             {canEditBazar && !locked && (
                                 <>
-                                    <Pressable onPress={() => openEditModal(item)} hitSlop={8} style={{ padding: 6 }}>
-                                        <Ionicons name="pencil-outline" size={17} color={colors.primary} />
+                                    <Pressable onPress={() => openEditModal(item)} hitSlop={8} style={styles.editIconBtn}>
+                                        <MaterialCommunityIcons name="square-edit-outline" size={19} color={colors.primary} />
                                     </Pressable>
                                     <Pressable onPress={() => remove(item.id)} hitSlop={8} style={{ padding: 6 }}>
                                         <Ionicons name="trash-outline" size={17} color={colors.danger} />
@@ -538,6 +529,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row', alignItems: 'center', marginBottom: space.sm,
         paddingVertical: space.md, paddingHorizontal: space.md,
     },
+    editIconBtn: { padding: 6 },
     fab: {
         position: 'absolute', right: 20, bottom: 24, width: 60, height: 60, borderRadius: 30,
         backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', ...shadow.glow,
